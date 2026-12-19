@@ -1,5 +1,7 @@
 # Mafia
 
+Live: https://michaelelim.github.io/mafia/
+
 A phone-led Mafia party game. One player hosts a room on a laptop or phone, everyone else joins by scanning the host's QR code or typing the six-character room code, and the app moderates the whole game. Secret roles stay on each player's own phone.
 
 First implementation, built on the same static-site + MQTT-over-WebSocket approach as Acrobattle and Christmas Karaoke.
