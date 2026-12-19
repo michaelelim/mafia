@@ -1,0 +1,54 @@
+# Mafia Night Audio Pack
+
+Original dark-noir sound effects and four music loops for **Mafia**. Low drones, tolling bells, dry pizzicato bass, muted brass and ticking clocks. Everything is synthesized procedurally with the Python standard library and delivered as MP3 files; there are no runtime dependencies, network requests or third-party assets.
+
+## Contents
+
+| Manifest key | File | Length | What it sounds like / when it plays |
+| --- | --- | --- | --- |
+| `deal` | `deal.mp3` | 0.75 s | Card whoosh, soft thump and low string: secret roles are dealt. |
+| `ready` | `ready.mp3` | 0.72 s | Warm two-note mallet chime: you tap Ready. |
+| `accuse` | `accuse.mp3` | 1.15 s | Gavel blow under a tense D–A swell: an accusation opens. |
+| `vote` | `vote.mp3` | 0.52 s | Paper swish, ballot-box thock and low chime: you cast a vote. |
+| `motion` | `motion.mp3` | 0.42 s | Two wooden taps: a president vote is suggested, or the round switches to majority. |
+| `eliminate` | `eliminate.mp3` | 1.90 s | Heavy gavel, low boom and a dark D minor chord: the day vote eliminates someone. |
+| `kill` | `kill.mp3` | 2.10 s | Sub boom and three falling bell notes: someone was killed at night. |
+| `nightfall` | `nightfall.mp3` | 2.80 s | Tolling low bell, dark wind and low fifth: night falls. |
+| `protect` | `protect.mp3` | 1.35 s | Soft rising E–B–E chime: the doctor protects someone. |
+| `strike` | `strike.mp3` | 1.10 s | Low thud, noise crack and dissonant string: the mafia picks a target. |
+| `investigate` | `investigate.mp3` | 1.35 s | Mysterious three-note celesta with echo: the detective investigates. |
+| `dawn` | `dawn.mp3` | 2.30 s | Low bell and slow minor arpeggio: a new day begins. |
+| `safe` | `safe.mp3` | 1.40 s | Soft rising fifth chime: nobody died last night. |
+| `handshake` | `handshake.mp3` | 2.00 s | Two slow heartbeats and a bowed minor cluster: the final handshake round starts. |
+| `town_win` | `town_win.mp3` | 3.60 s | Dark arpeggio that resolves into a warm F major chord: Town wins. |
+| `mafia_win` | `mafia_win.mp3` | 4.20 s | Dissonant low brass swell, tolling bell and sub drop: Mafia wins. |
+| `tick` | `tick.mp3` | 0.14 s | Rounded wooden clock tick for the last 10 seconds of the shared timer. |
+| `urgent` | `urgent.mp3` | 0.22 s | Brighter double tick for the final 3 seconds. |
+| `music` | `music_loop.mp3` | 45.71 s | "Midnight Syndicate": 84 BPM noir groove in D minor with walking bass, brushed kit, electric piano and a muted lead. |
+| `vote_music` | `vote_music_loop.mp3` | 38.40 s | "Polls Open": 100 BPM suspense with ticking eighths, staccato bass and offbeat plucks. |
+| `night_music` | `night_music_loop.mp3` | 48.00 s | "After Dark": 60 BPM ambient drone, heartbeat pairs, distant bell tolls and sparse detuned piano. |
+| `final_music` | `final_music_loop.mp3` | 38.40 s | "The Final Handshake": 100 BPM driving low-string ostinato, taiko, brass hits and a reedy melody. |
+
+All SFX are mono at 128 kbps; the four music loops are stereo at 96 kbps and start at full energy so they loop cleanly.
+
+## How the app uses it
+
+- The host device plays the theme music by default. Player phones keep music off until someone taps the music button; every phone playing music gets the same track for the current phase.
+- Track selection: lobby is silent; day uses `music`; an open accusation or president election uses `vote_music`; night uses `night_music`; the handshake round uses `final_music`; game over returns to `music`, ducks it and plays `town_win` or `mafia_win`.
+- Player phones play every cue. Private night confirmations (`protect`, `strike`, `investigate`) ring only on the acting phone.
+- The two floating buttons bottom right toggle music and mute all sound. Preferences are saved per device.
+
+## Regenerating
+
+From this folder:
+
+```sh
+cd source
+python3 generate_audio.py --all
+```
+
+The generator uses only the Python standard library and needs `ffmpeg` on PATH for MP3 encoding. WAV masters go to `source/wav_build/` (ignored by git). A single cue can be rebuilt with `python3 generate_audio.py --only mafia_win`.
+
+## License
+
+CC0 1.0 Universal. See `LICENSE`. All sounds are original procedural synthesis with no third-party samples, recordings, music or trademarks.

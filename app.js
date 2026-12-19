@@ -1,4 +1,5 @@
 import qrcode from './vendor/qrcode.mjs'
+import { initAudio, unlockAudio, playCue, startMusic, stopMusic, configureMusicForRole, duckMusic, tickCountdown } from './audio.js?v=1'
 import {
   MAX_PLAYERS, MIN_PLAYERS, ROLE_LABELS, validateSettings, clampMafiaCount, maxMafiaFor, recommendedMafiaFor, assignRoles,
   livingIds, livingMafia, presidentDeciding, accusationVoters, effectiveAccusationRule,
@@ -57,6 +58,9 @@ let session = null
 let hostTimer = null
 let toastTimer = null
 let lastRenderKey = ''
+let audioPhaseKey = ''
+let audioVoteKey = ''
+let audioRuleKey = ''
 
 const ui = {
   accuseOpen: false,
@@ -141,6 +145,11 @@ function resetUiForPhase() {
 
 function renderHome() {
   lastRenderKey = 'home'
+  configureMusicForRole(true)
+  stopMusic()
+  audioPhaseKey = ''
+  audioVoteKey = ''
+  audioRuleKey = ''
   if (hostTimer) { clearInterval(hostTimer); hostTimer = null }
   document.body.classList.remove('phase-night')
   closeScanner()
@@ -2373,20 +2382,88 @@ function renderGameover(snap, you) {
 }
 
 /* ------------------------------------------------------------------ */
+/* audio                                                               */
+/* ------------------------------------------------------------------ */
+
+function resetAudioKeys() {
+  audioPhaseKey = ''
+  audioVoteKey = ''
+  audioRuleKey = ''
+  stopMusic()
+}
+
+function updateAudioForSnapshot(snap) {
+  const role = session?.role === 'host' ? 'host' : 'player'
+  configureMusicForRole(role === 'host')
+  const phase = snap.phase
+  if (phase === 'lobby') {
+    resetAudioKeys()
+    return
+  }
+
+  let track = 'music'
+  if (phase === 'night') track = 'night_music'
+  else if (phase === 'handshake') track = 'final_music'
+  else if (phase === 'day' && (snap.vote || snap.presidentVote)) track = 'vote_music'
+  startMusic(track)
+
+  const phaseKey = [snap.day, snap.nightCount, phase, snap.winner || '', snap.winReason || ''].join(':')
+  if (phaseKey !== audioPhaseKey) {
+    const prev = audioPhaseKey
+    audioPhaseKey = phaseKey
+    if (phase === 'reveal') {
+      playCue('deal')
+    } else if (phase === 'day') {
+      if (prev) playCue('dawn')
+    } else if (phase === 'day_result') {
+      playCue('eliminate')
+    } else if (phase === 'night') {
+      playCue('nightfall')
+    } else if (phase === 'night_result') {
+      playCue(snap.interlude?.playerId ? 'kill' : 'safe')
+    } else if (phase === 'handshake') {
+      playCue('handshake')
+    } else if (phase === 'gameover') {
+      playCue(snap.winner === 'town' ? 'town_win' : 'mafia_win')
+      duckMusic(4600)
+    }
+  }
+
+  // Opening an accusation or a president vote gets its own cue on every phone.
+  const voteKey = phase === 'day'
+    ? (snap.vote ? 'accuse:' + snap.vote.targetId + ':' + snap.vote.accusedBy : snap.presidentVote ? 'pres:' + snap.presidentVote.suggestedBy : '')
+    : ''
+  if (voteKey !== audioVoteKey) {
+    audioVoteKey = voteKey
+    if (voteKey.startsWith('accuse:')) playCue('accuse')
+    else if (voteKey.startsWith('pres:')) playCue('motion')
+  }
+
+  // A successful majority motion switches the cue on every device.
+  const ruleKey = phase === 'day' && snap.vote ? snap.vote.targetId + ':' + snap.vote.rule : ''
+  if (ruleKey !== audioRuleKey) {
+    const prevRule = audioRuleKey
+    audioRuleKey = ruleKey
+    if (snap.vote && snap.vote.rule === 'majority' && prevRule.startsWith(snap.vote.targetId + ':')) playCue('motion')
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* master render                                                       */
 /* ------------------------------------------------------------------ */
 
 function render() {
   if (!session) { renderHome(); return }
   if (session.role === 'player') {
-    if (session.full) { renderFull(); return }
-    if (session.hostGone) { renderHostGone(); return }
-    if (!session.snap) { renderConnecting(); return }
+    if (session.full) { resetAudioKeys(); renderFull(); return }
+    if (session.hostGone) { resetAudioKeys(); renderHostGone(); return }
+    if (!session.snap) { resetAudioKeys(); renderConnecting(); return }
   }
   const snap = session.snap
-  if (!snap) { renderConnecting(); return }
+  if (!snap) { resetAudioKeys(); renderConnecting(); return }
   document.body.classList.toggle('phase-night', snap.phase === 'night')
   const you = currentYou()
+  updateAudioForSnapshot(snap)
 
   const key = [
     session.role,
@@ -2467,6 +2544,7 @@ function updateDynamic() {
     const labelText = t.running ? 'Time left' : rem <= 0 ? 'Time is up' : 'Timer paused'
     if (label.textContent !== labelText) label.textContent = labelText
   }
+  if (t.running && rem > 0) tickCountdown(`timer:${snap.day}:${t.totalMs}:run`, rem)
 }
 
 /* ------------------------------------------------------------------ */
@@ -2518,6 +2596,8 @@ function handleAction(action, value) {
 
     // reveal
     case 'ready':
+      unlockAudio()
+      playCue('ready')
       playerAction({ type: 'ready' })
       return
     case 'host-start-day':
@@ -2550,6 +2630,7 @@ function handleAction(action, value) {
       return
     }
     case 'cast-vote':
+      playCue('vote')
       playerAction({ type: 'vote', guilty: value === '1' })
       return
     case 'toggle-motion':
@@ -2560,6 +2641,7 @@ function handleAction(action, value) {
       return
     case 'president-vote':
       if (!value) return
+      playCue('vote')
       playerAction({ type: 'presidentBallot', candidateId: value })
       return
 
@@ -2613,6 +2695,7 @@ function handleAction(action, value) {
       const t = ui.doctorPick
       if (!t) return
       ui.doctorPick = null
+      playCue('protect')
       playerAction({ type: 'doctorSave', targetId: t })
       render()
       return
@@ -2625,6 +2708,7 @@ function handleAction(action, value) {
       const t = ui.mafiaPick
       if (!t) return
       ui.mafiaPick = null
+      playCue('strike')
       playerAction({ type: 'mafiaKill', targetId: t })
       return
     }
@@ -2636,6 +2720,7 @@ function handleAction(action, value) {
       const t = ui.detectivePick
       if (!t) return
       ui.detectivePick = null
+      playCue('investigate')
       playerAction({ type: 'detectiveCheck', targetId: t })
       render()
       return
@@ -2650,6 +2735,7 @@ function handleAction(action, value) {
       const t = ui.handshakePick
       if (!t) return
       ui.handshakePick = null
+      playCue('vote')
       playerAction({ type: 'handshake', targetId: t })
       return
     }
@@ -2691,6 +2777,7 @@ window.addEventListener('focus', resumePlayer)
 /* ------------------------------------------------------------------ */
 
 renderHome()
+initAudio()
 
 setInterval(() => { updateDynamic() }, 250)
 

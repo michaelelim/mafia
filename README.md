@@ -46,7 +46,7 @@ First implementation, built on the same static-site + MQTT-over-WebSocket approa
 - **President** stays in office until they die; if the President is accused, everyone else votes on that accusation instead. A new President election can only start when no accusation is open and there is no living President.
 - **New players cannot join mid-game** (they get a "Game in progress" screen); they can join once the game ends. Reconnecting phones keep their role and alive/dead status.
 - In the handshake round, mafia picks do not affect the result. If a civilian is offline, the host can resolve the round manually; missing hands count against the civilians.
-- No role-reveal animation/sound yet, no extra roles (e.g. Godfather, Jester), no night-time timers, no spectator chat.
+- No role-reveal animation yet, no extra roles (e.g. Godfather, Jester), no night-time timers, no spectator chat.
 - Room codes and state live only on the host tab; closing or reloading the host tab ends the game. Public MQTT brokers are used with WSS; the room code is the only room key.
 
 ## Tech
@@ -57,6 +57,15 @@ First implementation, built on the same static-site + MQTT-over-WebSocket approa
 - QR generation, camera QR scanning and the MQTT client are vendored under `vendor/`.
 - Player names and per-room identity live in `localStorage` so phones rejoin after screen lock or reload.
 - Presence: 15 s without a ping marks a phone offline (game continues), 60 s offline removes a slot in the lobby only. Host heartbeat every 900 ms; phones show "host left" after 30 s of silence.
+- Audio uses the Web Audio API with a generated dark-noir pack: four music beds and 18 cues. Host device plays music by default; phones play cues and can opt into music.
+
+## Audio
+
+The game has a dark-noir soundtrack and sound effects, generated from scratch with Python and the standard library. Every phase has its own bed: the main theme on an ordinary day, a ticking suspense loop while a vote is open, a slow drone with a tolling bell at night, and a driving ostinato in the final handshake. Two floating buttons bottom right toggle music and mute all sound.
+
+The host device plays music by default. Player phones play sound effects and stay silent for music until someone taps the music button; the preference is saved on each device. The shared timer ticks during the final 10 seconds and switches to a sharper double tick for the last 3.
+
+See [audio/README.md](audio/README.md) for the full cue list and how to regenerate the pack. All audio is CC0.
 
 ## Run locally
 
@@ -78,9 +87,11 @@ node --test tests/rules.test.mjs
 
 ## Files
 
-- `index.html` — page shell and metadata
+- `index.html` — page shell, metadata and audio controls
 - `styles.css` — responsive noir UI
-- `app.js` — host/player flow, private snapshots, screens, timers, QR display/scanner
+- `app.js` — host/player flow, private snapshots, screens, timers, QR display/scanner, audio cues
+- `audio.js` — Web Audio playback for cues, music beds, ducking and mute
+- `audio/` — generated dark-noir MP3 pack, manifest, README, license and generator
 - `rules.js` — pure role dealing, voting, night resolution and win conditions
 - `net.js` — room codes, MQTT transport and join-link parsing
 - `vendor/` — `mqtt.min.js`, `qrcode.mjs`, `jsqr.js`
