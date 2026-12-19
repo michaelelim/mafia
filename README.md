@@ -6,11 +6,11 @@ First implementation, built on the same static-site + MQTT-over-WebSocket approa
 
 ## How a game runs
 
-1. **Lobby** — players join (4 to 20, including the host). The host picks the number of mafia and toggles the Doctor and Detective roles. Other roles can be added later.
+1. **Lobby** — players join (4 to 20, including the host). The mafia count follows the group size automatically: 1 mafia for 4–5 players, 2 for 6–8, 3 for 9+. The host can override the count with the −/+ stepper and switch back to the automatic count, and toggles the Doctor and Detective roles. Other roles can be added later.
 2. **Secret roles** — the app randomly deals roles: Mafia, Doctor (optional), Detective (optional), and Townspeople. Mafia players see their teammates privately. Each player presses **Ready**; when every connected player is ready, Day 1 begins automatically. The host can also start the day early.
 3. **Day** — everyone talks out loud.
    - **Accuse someone of being mafia** opens an accusation vote. By default it is **unanimous** and everyone except the accused votes Guilty or Innocent.
-   - During an accusation, voters can back **Switch to majority**; once more than half of the voters back it, the accusation becomes a majority vote.
+   - During an accusation, voters can back **Vote to switch to majority**; once more than half of the voters back it, the rest of the current round uses majority voting (including later accusations that day). Each new day resets to unanimous.
    - **Suggest a vote for president** opens an election. A player with more than half of all living players' votes becomes President. The President then decides accusations alone (the accused President gets a normal vote by everyone else).
    - The host presses **Complete voting & eliminate** only once there are enough votes. The eliminated player's phone then offers **Show my role card** to flip around.
    - The host's shared timer (1, 2, 3 or 5 minutes, pause, clear) is visible on every phone.
@@ -31,20 +31,20 @@ First implementation, built on the same static-site + MQTT-over-WebSocket approa
      - Mafia choices do not affect the outcome. If a civilian is offline, the host can resolve the round manually (missing hands count against the civilians).
 7. **Play again** returns the same group to the lobby with roles reset.
 
-## Assumptions and open questions
+## Settled rules
 
-These are sensible defaults for this first version; say the word and any can change:
-
-- **The host also plays** and gets a secret role. The host's controls only show public progress, never secret night choices. Should the host instead be a non-playing moderator?
-- **The accused does not vote** in their own accusation (otherwise a unanimous vote would require them to condemn themselves).
+- **The host also plays** and gets a secret role. The host's controls only show public progress, never secret night choices.
+- **The accused does not vote** in their own accusation. Everyone else living votes.
+- **Mafia count by group size:** 1 mafia for 4–5 players, 2 for 6–8, 3 for 9+. The host can override the count in the lobby; the automatic preset follows the number of connected players in the lobby.
+- **Win condition:** mafia win at standard parity (mafia ≥ civilians), except when the alive count is exactly 2 mafia and 2 civilians, which triggers the final handshake round. All mafia eliminated means Town wins.
+- **Voting rule changes last for the current round only.** A majority motion applies to the current accusation and every later accusation in the same day; each new day resets to unanimous. A President still decides accusations alone while in office, and if the President is on trial the round's rule applies.
 - **Dead players stop voting and acting**, but stay on their phone as spectators and can show their role card at any time.
-- **Win condition for non-2v2 games:** mafia win at parity (mafia ≥ civilians). The special handshake round applies only when the alive count is exactly 2 mafia and 2 civilians. With 1 mafia games, 1 mafia vs 1 civilian is a mafia win. With 3+ mafia, parity decides. What would you prefer for 3 mafia games?
 - **Doctor** acts before mafia and the save blocks that night's kill; the doctor's last protected player is tracked across nights even if no kill happened.
 - **Detective** sees the result immediately after choosing and keeps a private list of past investigations.
-- **President** stays in office until they die; if the President is accused, everyone else votes on that accusation instead.
-- **Voting rule changes are per accusation** (each new accusation starts unanimous again unless a President is in office), and a new President election can only start when no accusation is open and there is no living President.
+- **President** stays in office until they die; if the President is accused, everyone else votes on that accusation instead. A new President election can only start when no accusation is open and there is no living President.
 - **New players cannot join mid-game** (they get a "Game in progress" screen); they can join once the game ends. Reconnecting phones keep their role and alive/dead status.
-- No role-reveal animation/sound yet, no "other roles" (e.g. Godfather, Jester), no night-time timers, no spectator chat.
+- In the handshake round, mafia picks do not affect the result. If a civilian is offline, the host can resolve the round manually; missing hands count against the civilians.
+- No role-reveal animation/sound yet, no extra roles (e.g. Godfather, Jester), no night-time timers, no spectator chat.
 - Room codes and state live only on the host tab; closing or reloading the host tab ends the game. Public MQTT brokers are used with WSS; the room code is the only room key.
 
 ## Tech

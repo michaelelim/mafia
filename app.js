@@ -1,10 +1,10 @@
 import qrcode from './vendor/qrcode.mjs'
 import {
-  MAX_PLAYERS, MIN_PLAYERS, ROLE_LABELS, validateSettings, clampMafiaCount, maxMafiaFor, assignRoles,
+  MAX_PLAYERS, MIN_PLAYERS, ROLE_LABELS, validateSettings, clampMafiaCount, maxMafiaFor, recommendedMafiaFor, assignRoles,
   livingIds, livingMafia, presidentDeciding, accusationVoters, effectiveAccusationRule,
   accusationPassed, motionMajorityReached, presidentLeader, startNightStep, resolveNight, outcomeAfterDeath,
   resolveHandshake, winMessage
-} from './rules.js?v=1'
+} from './rules.js?v=2'
 import { genCode, genId, openRoom, roomUrl, parseJoinPayload, clampBroker } from './net.js'
 
 const app = document.getElementById('app')
@@ -372,7 +372,9 @@ function createInitialState(code, hostId, hostName) {
       [hostId]: { name: hostName, connected: true, isHost: true, lastSeen: Date.now() }
     },
     knownNames: { [hostId]: hostName },
-    settings: { mafiaCount: 1, doctor: false, detective: false },
+    settings: { mafiaCount: recommendedMafiaFor(1), doctor: false, detective: false },
+    mafiaAuto: true,
+    dayRule: 'unanimous',
     roles: {},
     alive: {},
     ready: {},
@@ -505,8 +507,11 @@ function snapshotFor(viewerId) {
     connectedLivingCount: connectedLiving.length,
     settings: {
       ...state.settings,
+      mafiaAuto: !!state.mafiaAuto,
+      recommendedMafia: recommendedMafiaFor(players.filter(p => p.connected).length),
       maxMafia: maxMafiaFor(players.filter(p => p.connected).length, state.settings.doctor, state.settings.detective)
     },
+    dayRule: state.phase === 'day' ? (state.dayRule === 'majority' ? 'majority' : 'unanimous') : null,
     day: state.day,
     nightCount: state.nightCount,
     presidentId: state.presidentId && state.alive[state.presidentId] ? state.presidentId : null,
@@ -730,10 +735,7 @@ function hostTick() {
         state.knownNames[id] = p.name || state.knownNames[id] || 'Player'
         delete state.players[id]
         delete state.alive[id]
-        if (state.phase === 'lobby') {
-          const n = Object.keys(state.players).length
-          state.settings.mafiaCount = clampMafiaCount(n, state.settings.mafiaCount, state.settings.doctor, state.settings.detective)
-        }
+        if (state.phase === 'lobby') syncMafiaSetting(state)
         changed = true
       }
     } else if (now - (p.lastSeen || 0) > DISCONNECT_MS) {
@@ -761,14 +763,28 @@ function hostTick() {
 /* host actions                                                        */
 /* ------------------------------------------------------------------ */
 
+function lobbyPlayerCount(state) {
+  return Object.values(state.players).filter(p => p.id === session.selfId || p.connected).length
+}
+
+/** Keep the mafia count valid; while auto is on, follow the house preset by player count. */
+function syncMafiaSetting(state) {
+  const n = lobbyPlayerCount(state)
+  const wanted = state.mafiaAuto ? recommendedMafiaFor(n) : state.settings.mafiaCount
+  state.settings.mafiaCount = clampMafiaCount(n, wanted, state.settings.doctor, state.settings.detective)
+}
+
 function hostSetSetting(key, value) {
   if (!session || session.role !== 'host' || session.state.phase !== 'lobby') return
   const state = session.state
-  const n = Object.values(state.players).filter(p => p.id !== session.selfId ? p.connected : true).length
-  if (key === 'doctor') state.settings.doctor = !!value
+  if (key === 'mafiaAuto') state.mafiaAuto = true
+  else if (key === 'doctor') state.settings.doctor = !!value
   else if (key === 'detective') state.settings.detective = !!value
-  else if (key === 'mafiaCount') state.settings.mafiaCount = Number(value) || 1
-  state.settings.mafiaCount = clampMafiaCount(n, state.settings.mafiaCount, state.settings.doctor, state.settings.detective)
+  else if (key === 'mafiaCount') {
+    state.mafiaAuto = false
+    state.settings.mafiaCount = Number(value) || 1
+  }
+  syncMafiaSetting(state)
   bump()
 }
 
@@ -782,14 +798,15 @@ function hostStartGame() {
     delete state.players[id]
   }
   const ids = Object.keys(state.players)
+  syncMafiaSetting(state)
   const settings = { ...state.settings }
-  settings.mafiaCount = clampMafiaCount(ids.length, settings.mafiaCount, settings.doctor, settings.detective)
   const check = validateSettings(ids.length, settings)
   if (!check.ok) { toast(check.error); return }
   state.settings = { mafiaCount: check.mafiaCount, doctor: check.doctor, detective: check.detective }
   state.roles = assignRoles(ids, state.settings)
   state.alive = Object.fromEntries(ids.map(id => [id, true]))
   state.ready = {}
+  state.dayRule = 'unanimous'
   state.investigations = {}
   state.lastDoctorSaveId = null
   state.vote = null
@@ -814,6 +831,7 @@ function beginDay(num) {
   const state = session.state
   state.phase = 'day'
   state.day = num
+  state.dayRule = 'unanimous'
   state.vote = null
   state.presidentVote = null
   state.timer = null
@@ -852,6 +870,7 @@ function advanceNightStep(state, fromStep) {
 
 function startNight() {
   const state = session.state
+  state.dayRule = 'unanimous'
   state.vote = null
   state.presidentVote = null
   state.timer = null
@@ -1060,8 +1079,8 @@ function hostPlayAgain() {
   state.handshakeMeta = null
   state.winner = null
   state.winReason = null
-  const n = Object.keys(state.players).length
-  state.settings.mafiaCount = clampMafiaCount(n, state.settings.mafiaCount, state.settings.doctor, state.settings.detective)
+  state.dayRule = 'unanimous'
+  syncMafiaSetting(state)
   state.version += 1
   resetUiForPhase()
   broadcast(true)
@@ -1098,6 +1117,7 @@ function hostIntent(rawPeerId, msg) {
     }
     player.lastSeen = Date.now()
     state.knownNames[peerId] = name
+    if (state.phase === 'lobby') syncMafiaSetting(state)
     state.version += 1
     net.sendSnap(snapshotFor(peerId), peerId)
     lastRenderKey = ''
@@ -1112,6 +1132,7 @@ function hostIntent(rawPeerId, msg) {
     player.lastSeen = Date.now()
     if (!player.connected) {
       player.connected = true
+      if (state.phase === 'lobby') syncMafiaSetting(state)
       state.version += 1
       broadcast(true)
       if (state.phase === 'reveal') maybeAdvanceReveal()
@@ -1125,6 +1146,7 @@ function hostIntent(rawPeerId, msg) {
       state.knownNames[peerId] = player.name || state.knownNames[peerId] || 'Player'
       delete state.players[peerId]
       if (state.alive) delete state.alive[peerId]
+      if (state.phase === 'lobby') syncMafiaSetting(state)
     } else {
       player.connected = false
     }
@@ -1162,7 +1184,7 @@ function applyGameIntent(peerId, msg) {
       createdAt: Date.now(),
       votes: {},
       motions: {},
-      rule: 'unanimous'
+      rule: state.dayRule === 'majority' ? 'majority' : 'unanimous'
     }
     bump()
     return
@@ -1185,7 +1207,10 @@ function applyGameIntent(peerId, msg) {
     state.vote.motions = state.vote.motions || {}
     if (msg.support) state.vote.motions[peerId] = 'majority'
     else delete state.vote.motions[peerId]
-    if (motionMajorityReached(state, state.vote)) state.vote.rule = 'majority'
+    if (motionMajorityReached(state, state.vote)) {
+      state.vote.rule = 'majority'
+      state.dayRule = 'majority'
+    }
     bump()
     return
   }
@@ -1615,6 +1640,7 @@ function renderLobby(snap, you) {
   const rawSettings = snap.settings
   const maxMafia = Math.max(1, maxMafiaFor(connectedCount, rawSettings.doctor, rawSettings.detective))
   const shownMafia = Math.min(rawSettings.mafiaCount, maxMafia)
+  const recommendedMafia = Math.min(recommendedMafiaFor(connectedCount), maxMafia)
   const settings = { ...rawSettings, mafiaCount: shownMafia }
   const check = validateSettings(connectedCount, settings)
   const canMinus = settings.mafiaCount > 1
@@ -1622,13 +1648,14 @@ function renderLobby(snap, you) {
 
   const settingsHtml = host ? `
     <div class="setting-row">
-      <div class="setting-label">Number of mafia<small>Must stay below the number of townsfolk</small></div>
+      <div class="setting-label">Number of mafia<small>${settings.mafiaAuto ? `Auto: ${connectedCount} ${connectedCount === 1 ? 'player' : 'players'} → ${settings.mafiaCount} mafia (1 for 4–5, 2 for 6–8, 3 for 9+)` : `Custom. Recommended now: ${recommendedMafia}`}</small></div>
       <div class="stepper">
         <button data-action="set-mafia" data-value="-1" ${canMinus ? '' : 'disabled'} aria-label="Fewer mafia">−</button>
         <b>${settings.mafiaCount}</b>
         <button data-action="set-mafia" data-value="1" ${canPlus ? '' : 'disabled'} aria-label="More mafia">+</button>
       </div>
     </div>
+    ${!settings.mafiaAuto ? `<div class="row" style="justify-content:flex-end;margin-top:-4px"><button class="btn tiny ghost on-paper" data-action="auto-mafia" style="border-color:var(--line);color:var(--ink)">Use automatic count (${recommendedMafia})</button></div>` : ''}
     <div class="setting-row">
       <div class="setting-label">Doctor<small>Saves one player each night</small></div>
       <button class="toggle" type="button" data-action="toggle-doctor" aria-pressed="${settings.doctor ? 'true' : 'false'}" aria-label="Doctor role"></button>
@@ -1644,7 +1671,7 @@ function renderLobby(snap, you) {
         : esc(check.error || `Need at least ${MIN_PLAYERS} connected players.`)}</p>
     </div>` : `
     <div class="setting-row">
-      <div class="setting-label">Mafia</div><span class="chip on-paper">${settings.mafiaCount}</span>
+      <div class="setting-label">Mafia<small>2 for 6–8 players, 3 for 9+</small></div><span class="chip on-paper">${settings.mafiaCount}</span>
     </div>
     <div class="setting-row">
       <div class="setting-label">Doctor</div><span class="chip ${settings.doctor ? 'on-paper' : 'soft'}" style="${settings.doctor ? '' : 'color:var(--muted);border-color:var(--line)'}">${settings.doctor ? 'In play' : 'Not in play'}</span>
@@ -1689,7 +1716,7 @@ function renderLobby(snap, you) {
           <div class="eyebrow" style="color:var(--muted)">Game setup</div>
           <h3 style="margin:4px 0 8px">Roles</h3>
           ${settingsHtml}
-          <p class="hint">More roles can be added later. By default, an accusation needs a unanimous vote, or players can vote to switch to majority or elect a president to decide.</p>
+          <p class="hint">Mafia count follows the group size: 1 for 4–5 players, 2 for 6–8, 3 for 9+. The host can override it with the stepper. By default an accusation needs a unanimous vote; players can vote to switch to majority for the rest of the round, or elect a president to decide.</p>
         </div>
       </div>
     </div>`
@@ -1752,7 +1779,7 @@ function renderVoteCard(snap, you) {
   const isAccused = you.id === v.targetId
   let ruleText = ''
   if (v.rule === 'unanimous') ruleText = 'Unanimous vote: every voter must choose Guilty. The accused does not vote.'
-  else if (v.rule === 'majority') ruleText = 'Majority vote: more than half of the voters must choose Guilty.'
+  else if (v.rule === 'majority') ruleText = 'Majority vote: more than half of the voters must choose Guilty. This rule stays for the rest of this round.'
   else {
     const pres = snap.presidentName || 'The president'
     ruleText = `${pres} is the president and decides this accusation alone.`
@@ -1797,7 +1824,7 @@ function renderVoteCard(snap, you) {
     const supNames = v.motionSupporters.map(id => snap.players.find(p => p.id === id)?.name || 'Player')
     motionHtml = `
       <div class="motion-box">
-        <p>A unanimous vote needs everyone to agree. Players can vote to switch this accusation to a majority vote instead.</p>
+        <p>A unanimous vote needs everyone to agree. Players can vote to switch this round to a majority vote instead. The change then lasts until the round ends.</p>
         <div class="motion-row">
           ${eligible
             ? `<button class="motion-btn ${backed ? 'active' : ''}" data-action="toggle-motion">${backed ? '✓ You back a majority vote' : 'Vote to switch to majority'}</button>`
@@ -1904,7 +1931,9 @@ function renderDay(snap, you) {
           ${you.canSuggestPresident ? `<button class="btn ghost big" data-action="suggest-president">Suggest a vote for president</button>` : ''}
         </div>
         <p class="hint">${you.canSuggestPresident
-          ? 'An accusation opens a vote. A unanimous vote is the default; players can vote to switch it to majority. Or suggest electing a president to decide accusations alone.'
+          ? (snap.dayRule === 'majority'
+            ? 'This round uses majority voting. An accusation opens a vote; or suggest electing a president to decide accusations alone.'
+            : 'An accusation opens a vote. A unanimous vote is the default; players can vote to switch this round to majority. Or suggest electing a president to decide accusations alone.')
           : 'An accusation opens a vote. The current president will decide accusations alone.'}</p>
       </div>`
   }
@@ -1973,7 +2002,7 @@ function renderDay(snap, you) {
         ${timerHost}
         ${openCard}
         ${dayActions}
-        ${!openCard ? `<div class="card-dark" style="padding:12px 16px"><div class="row between"><span class="hint" style="margin:0">${snap.livingCount} players still alive</span><button class="btn ghost tiny" data-action="show-role">🕶 Check my role</button></div></div>` : ''}
+        ${!openCard ? `<div class="card-dark" style="padding:12px 16px"><div class="row between"><span class="hint" style="margin:0">${snap.livingCount} players still alive · ${snap.dayRule === 'majority' ? 'Majority voting this round' : 'Unanimous voting this round'}</span><button class="btn ghost tiny" data-action="show-role">🕶 Check my role</button></div></div>` : ''}
         ${hostDay}
         ${accuseModal}
       </div>
@@ -2470,6 +2499,10 @@ function handleAction(action, value) {
       hostSetSetting('mafiaCount', cur + Number(value || 0))
       return
     }
+    case 'auto-mafia':
+      if (!host) return
+      hostSetSetting('mafiaAuto', true)
+      return
     case 'toggle-doctor':
       if (!host) return
       hostSetSetting('doctor', !session.state.settings.doctor)

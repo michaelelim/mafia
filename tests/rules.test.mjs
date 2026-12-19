@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  MAX_PLAYERS, MIN_PLAYERS, validateSettings, maxMafiaFor, clampMafiaCount, assignRoles,
+  MAX_PLAYERS, MIN_PLAYERS, validateSettings, maxMafiaFor, clampMafiaCount, recommendedMafiaFor, assignRoles,
   accusationVoters, effectiveAccusationRule, accusationPassed, motionMajorityReached,
   presidentLeader, startNightStep, resolveNight, outcomeAfterDeath, resolveHandshake
 } from '../rules.js'
@@ -32,6 +32,21 @@ test('settings validation and mafia caps', () => {
   assert.equal(clampMafiaCount(7, 5, false, false), 3)
   assert.equal(MIN_PLAYERS, 4)
   assert.equal(MAX_PLAYERS, 20)
+})
+
+test('house mafia preset follows player count: 1 for 4-5, 2 for 6-8, 3 for 9+', () => {
+  assert.equal(recommendedMafiaFor(4), 1)
+  assert.equal(recommendedMafiaFor(5), 1)
+  assert.equal(recommendedMafiaFor(6), 2)
+  assert.equal(recommendedMafiaFor(7), 2)
+  assert.equal(recommendedMafiaFor(8), 2)
+  assert.equal(recommendedMafiaFor(9), 3)
+  assert.equal(recommendedMafiaFor(12), 3)
+  assert.equal(recommendedMafiaFor(20), 3)
+  // preset always fits, even with both special roles enabled
+  for (const n of [6, 7, 8, 9, 12, 20]) {
+    assert.equal(validateSettings(n, { mafiaCount: recommendedMafiaFor(n), doctor: true, detective: true }).ok, true)
+  }
 })
 
 test('roles are dealt correctly and secretly to every player', () => {
@@ -75,6 +90,28 @@ test('majority motion switches the rule once more than half of voters back it', 
   // once majority is active no further motion is offered
   assert.equal(effectiveAccusationRule(s, vote), 'majority')
   assert.equal(motionMajorityReached(s, vote), false)
+})
+
+test('round majority rule carries over to later accusations and resets with the day', () => {
+  const s = mkState(['a', 'b', 'c', 'd', 'e', 'f'], { a: 'mafia', b: 'town', c: 'town', d: 'town', e: 'town', f: 'town' })
+  // A fresh round starts unanimous.
+  assert.equal(effectiveAccusationRule(s, { targetId: 'a', votes: {}, motions: {}, rule: 'unanimous' }), 'unanimous')
+  // The round switched to majority earlier.
+  s.dayRule = 'majority'
+  const laterVote = { targetId: 'a', votes: {}, motions: {}, rule: 'unanimous' }
+  assert.equal(effectiveAccusationRule(s, laterVote), 'majority')
+  assert.equal(motionMajorityReached(s, laterVote), false)
+  // 5 voters (b-f); 2 guilty is not enough, 3 passes
+  laterVote.votes = { b: true, c: true }
+  assert.equal(accusationPassed(s, laterVote), false)
+  laterVote.votes.d = true
+  assert.equal(accusationPassed(s, laterVote), true)
+  // A president still decides alone; if the president is on trial, majority applies
+  s.presidentId = 'b'
+  assert.equal(effectiveAccusationRule(s, laterVote), 'president')
+  s.presidentId = 'a'
+  assert.equal(effectiveAccusationRule(s, laterVote), 'majority')
+  assert.deepEqual(accusationVoters(s, laterVote), ['b', 'c', 'd', 'e', 'f'])
 })
 
 test('president decides accusations alone, unless the president is on trial', () => {

@@ -28,6 +28,14 @@ export function maxMafiaFor(playerCount, doctor = false, detective = false) {
   return Math.max(1, Math.min(byParity, byRoles))
 }
 
+/** House preset: 1 mafia for 4-5 players, 2 for 6-8, 3 for 9+. */
+export function recommendedMafiaFor(playerCount) {
+  const n = Number(playerCount) || 0
+  if (n >= 9) return 3
+  if (n >= 6) return 2
+  return 1
+}
+
 export function clampMafiaCount(playerCount, count, doctor = false, detective = false) {
   const n = Math.max(1, Number(count) || 1)
   return Math.max(1, Math.min(n, maxMafiaFor(playerCount, doctor, detective)))
@@ -99,7 +107,8 @@ export function accusationVoters(state, vote) {
 
 export function effectiveAccusationRule(state, vote) {
   if (presidentDeciding(state, vote)) return 'president'
-  return vote.rule === 'majority' ? 'majority' : 'unanimous'
+  if (vote.rule === 'majority' || state.dayRule === 'majority') return 'majority'
+  return 'unanimous'
 }
 
 export function accusationPassed(state, vote) {
