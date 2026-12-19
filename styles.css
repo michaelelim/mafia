@@ -254,6 +254,45 @@ h1, h2, h3, p { margin-top: 0; }
 }
 .brand-word { font-family: var(--serif); font-weight: 900; letter-spacing: .1em; text-transform: uppercase; font-size: .95rem; }
 .topbar-chips { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.clock-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.clock-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 13px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, .045);
+  border: 1px solid var(--line-light);
+}
+.clock-item.round {
+  background: rgba(220, 169, 75, .08);
+  border-color: rgba(220, 169, 75, .3);
+}
+.clock-kicker {
+  font-size: .66rem;
+  font-weight: 900;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--muted-light);
+  white-space: nowrap;
+}
+.clock-value {
+  font-family: var(--serif);
+  font-size: clamp(1rem, 3.6vw, 1.28rem);
+  font-weight: 900;
+  letter-spacing: .04em;
+  line-height: 1;
+  color: var(--paper);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.clock-item.round .clock-value { color: var(--gold-soft); }
 .headline { text-align: center; margin: 12px 0 22px; }
 .headline h2 {
   font-family: var(--serif);

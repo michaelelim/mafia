@@ -16,6 +16,7 @@ First implementation, built on the same static-site + MQTT-over-WebSocket approa
    - **Suggest a vote for president** opens an election. A player with more than half of all living players' votes becomes President. The President then decides accusations alone (the accused President gets a normal vote by everyone else).
    - The host presses **Complete voting & eliminate** only once there are enough votes. The eliminated player's phone then offers **Show my role card** to flip around.
    - The host's shared timer (1, 2, 3 or 5 minutes, pause, clear) is visible on every phone.
+   - Under the header, every device shows two live stopwatches: **Game time** since roles were dealt, and **This round** since the current day, night or final round began. Both freeze when the game ends.
 4. **Night** — actions happen in order on each role's own phone:
    - **Doctor** protects any living player (including themselves), but not the same player two nights in a row.
    - **Mafia** all vote for a living townsperson. The kill only succeeds if every living mafia votes for the same person. Mafia see each other's votes privately.

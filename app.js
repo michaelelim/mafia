@@ -127,6 +127,20 @@ function fmtSecs(ms) {
   const secs = Math.max(0, Math.ceil((Number(ms) || 0) / 1000))
   return `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`
 }
+function fmtElapsed(ms) {
+  const secs = Math.max(0, Math.floor((Number(ms) || 0) / 1000))
+  const h = Math.floor(secs / 3600)
+  const m = Math.floor((secs % 3600) / 60)
+  const s = secs % 60
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+function clockNowMs(snap) {
+  const base = Number(snap?.clockNow) || Date.now()
+  if (!snap || snap.phase === 'gameover') return base
+  const perf = session?.snapPerf || performance.now()
+  return base + Math.max(0, performance.now() - perf)
+}
 
 function resetUiForPhase() {
   ui.accuseOpen = false
@@ -389,6 +403,9 @@ function createInitialState(code, hostId, hostName) {
     ready: {},
     day: 0,
     nightCount: 0,
+    gameStartedAt: null,
+    roundStartedAt: null,
+    gameEndedAt: null,
     vote: null,
     presidentVote: null,
     presidentId: null,
@@ -523,6 +540,9 @@ function snapshotFor(viewerId) {
     dayRule: state.phase === 'day' ? (state.dayRule === 'majority' ? 'majority' : 'unanimous') : null,
     day: state.day,
     nightCount: state.nightCount,
+    gameStartedAt: state.gameStartedAt || null,
+    roundStartedAt: state.roundStartedAt || null,
+    clockNow: state.phase === 'gameover' && state.gameEndedAt ? state.gameEndedAt : now,
     presidentId: state.presidentId && state.alive[state.presidentId] ? state.presidentId : null,
     presidentName: state.presidentId && state.alive[state.presidentId] ? nameOf(state, state.presidentId) : null,
     timer,
@@ -660,6 +680,7 @@ function broadcast(force = false) {
   session.net.sendSnap(snapshotFor(null))
   const own = snapshotFor(session.selfId)
   session.snap = own
+  session.snapPerf = performance.now()
   session.you = own.you
   render()
 }
@@ -714,6 +735,7 @@ function createRoom() {
   hostTimer = setInterval(hostTick, 100)
   history.replaceState(null, '', '?room=' + code + '&b=0')
   session.snap = snapshotFor(session.selfId)
+  session.snapPerf = performance.now()
   session.you = session.snap.you
   render()
   broadcast(true)
@@ -830,6 +852,9 @@ function hostStartGame() {
   state.winReason = null
   state.day = 0
   state.nightCount = 0
+  state.gameStartedAt = Date.now()
+  state.roundStartedAt = state.gameStartedAt
+  state.gameEndedAt = null
   state.phase = 'reveal'
   state.version += 1
   resetUiForPhase()
@@ -840,6 +865,7 @@ function beginDay(num) {
   const state = session.state
   state.phase = 'day'
   state.day = num
+  state.roundStartedAt = Date.now()
   state.dayRule = 'unanimous'
   state.vote = null
   state.presidentVote = null
@@ -885,6 +911,7 @@ function startNight() {
   state.timer = null
   state.interlude = null
   state.nightCount += 1
+  state.roundStartedAt = Date.now()
   state.night = {
     number: state.nightCount,
     step: startNightStep(state),
@@ -1013,6 +1040,7 @@ function finalizeHandshake(result) {
     pickedId: result.pickedId || null
   }
   state.phase = 'gameover'
+  state.gameEndedAt = Date.now()
   state.version += 1
   resetUiForPhase()
   broadcast(true)
@@ -1041,11 +1069,13 @@ function hostContinue() {
     state.vote = null
     state.presidentVote = null
     state.timer = null
+    state.gameEndedAt = Date.now()
     state.version += 1
     resetUiForPhase()
     broadcast(true)
   } else if (outcome.phase === 'handshake') {
     state.phase = 'handshake'
+    state.roundStartedAt = Date.now()
     state.handshake = { picks: {} }
     state.interlude = null
     state.night = null
@@ -1076,6 +1106,9 @@ function hostPlayAgain() {
   state.ready = {}
   state.day = 0
   state.nightCount = 0
+  state.gameStartedAt = null
+  state.roundStartedAt = null
+  state.gameEndedAt = null
   state.vote = null
   state.presidentVote = null
   state.presidentId = null
@@ -1419,6 +1452,7 @@ function applySnapshot(snap) {
   if (snap.you) session.you = snap.you
   const wasJoined = session.joined
   session.snap = snap
+  session.snapPerf = performance.now()
   session.snapAt = performance.now()
   session.lastSnapTime = Date.now()
   session.joinSlow = false
@@ -1495,12 +1529,25 @@ function topbarHtml(snap, label = '') {
   if (inGame && currentYou()?.canShowRole) {
     chips.push(`<button class="btn ghost tiny" data-action="show-role">🕶 My role</button>`)
   }
+  const showClocks = inGame && snap.gameStartedAt
+  const clockNow = showClocks ? clockNowMs(snap) : 0
+  const clockBar = showClocks ? `
+      <div class="clock-bar" data-clock-bar aria-label="Game and round time">
+        <div class="clock-item">
+          <span class="clock-kicker">Game time</span>
+          <span class="clock-value" data-game-clock>${fmtElapsed(clockNow - snap.gameStartedAt)}</span>
+        </div>
+        <div class="clock-item round">
+          <span class="clock-kicker">This round</span>
+          <span class="clock-value" data-round-clock>${fmtElapsed(clockNow - (snap.roundStartedAt || snap.gameStartedAt))}</span>
+        </div>
+      </div>` : ''
   return `
     <header class="topbar">
       <div class="brand-small"><span class="brand-mark">M</span><span class="brand-word">Mafia</span></div>
       <div class="topbar-chips">${chips.join('')}</div>
       <button class="btn ghost tiny" data-action="leave">Leave</button>
-    </header>`
+    </header>${clockBar}`
 }
 
 function roleHeroHtml(role, you, { modal = false } = {}) {
@@ -2522,10 +2569,28 @@ function afterRender() {
   if (session.role === 'host' && snap.phase === 'lobby') drawInlineQr()
 }
 
+function updateClocks(snap) {
+  const bar = document.querySelector('[data-clock-bar]')
+  if (!bar || !snap.gameStartedAt) return
+  const now = clockNowMs(snap)
+  const gameEl = bar.querySelector('[data-game-clock]')
+  if (gameEl) {
+    const text = fmtElapsed(now - snap.gameStartedAt)
+    if (gameEl.textContent !== text) gameEl.textContent = text
+  }
+  const roundEl = bar.querySelector('[data-round-clock]')
+  if (roundEl) {
+    const text = fmtElapsed(now - (snap.roundStartedAt || snap.gameStartedAt))
+    if (roundEl.textContent !== text) roundEl.textContent = text
+  }
+}
+
 function updateDynamic() {
   if (!session) return
   const snap = currentSnap()
-  if (!snap || !snap.timer) return
+  if (!snap) return
+  updateClocks(snap)
+  if (!snap.timer) return
   const timerEl = document.querySelector('[data-timer-banner]')
   if (!timerEl) return
   const t = snap.timer
