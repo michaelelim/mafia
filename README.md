@@ -14,7 +14,7 @@ First implementation, built on the same static-site + MQTT-over-WebSocket approa
    - **Accuse someone of being mafia** opens an accusation vote. By default it is **unanimous** and everyone except the accused votes Guilty or Innocent.
    - During an accusation, voters can back **Vote to switch to majority**; once more than half of the voters back it, the rest of the current round uses majority voting (including later accusations that day). Each new day resets to unanimous.
    - **Suggest a vote for president** opens an election. A player with more than half of all living players' votes becomes President. The President then decides accusations alone (the accused President gets a normal vote by everyone else).
-   - The host presses **Complete voting & eliminate** only once there are enough votes. The eliminated player's phone then offers **Show my role card** to flip around.
+   - A **unanimous** Guilty vote carries automatically as soon as every voter has voted Guilty; no host action is needed. Majority and President votes still use the host's **Complete voting & eliminate** button. The eliminated player's phone then offers **Show my role card** to flip around.
    - The host's shared timer (1, 2, 3 or 5 minutes, pause, clear) is visible on every phone.
    - Under the header, every device shows two live stopwatches: **Game time** since roles were dealt, and **This round** since the current day, night or final round began. Both freeze when the game ends.
 4. **Night** — actions happen in order on each role's own phone:
@@ -41,7 +41,7 @@ First implementation, built on the same static-site + MQTT-over-WebSocket approa
 - **Mafia count by group size:** 1 mafia for 4–5 players, 2 for 6–8, 3 for 9+. The host can override the count in the lobby; the automatic preset follows the number of connected players in the lobby.
 - **Win condition:** mafia win at standard parity (mafia ≥ civilians), except when the alive count is exactly 2 mafia and 2 civilians, which triggers the final handshake round. All mafia eliminated means Town wins.
 - **Voting rule changes last for the current round only.** A majority motion applies to the current accusation and every later accusation in the same day; each new day resets to unanimous. A President still decides accusations alone while in office, and if the President is on trial the round's rule applies.
-- **Dead players stop voting and acting**, but stay on their phone as spectators and can show their role card at any time.
+- **Dead players stop voting and acting**, but stay on their phone as spectators and can show their role card at any time. The role card fills the screen so it can be shown to the whole group from across the table.
 - **Doctor** acts before mafia and the save blocks that night's kill; the doctor's last protected player is tracked across nights even if no kill happened.
 - **Detective** sees the result immediately after choosing and keeps a private list of past investigations.
 - **President** stays in office until they die; if the President is accused, everyone else votes on that accusation instead. A new President election can only start when no accusation is open and there is no living President.

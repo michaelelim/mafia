@@ -1237,6 +1237,11 @@ function applyGameIntent(peerId, msg) {
     if (!accusationVoters(state, state.vote).includes(peerId)) return
     if (typeof msg.guilty !== 'boolean') return
     state.vote.votes[peerId] = msg.guilty
+    // A unanimous vote carries as soon as every voter has voted Guilty.
+    if (effectiveAccusationRule(state, state.vote) === 'unanimous' && accusationPassed(state, state.vote)) {
+      hostCompleteVote()
+      return
+    }
     bump()
     return
   }
@@ -1834,7 +1839,7 @@ function renderVoteCard(snap, you) {
   const myVote = you.vote?.my
   const isAccused = you.id === v.targetId
   let ruleText = ''
-  if (v.rule === 'unanimous') ruleText = 'Unanimous vote: every voter must choose Guilty. The accused does not vote.'
+  if (v.rule === 'unanimous') ruleText = 'Unanimous vote: every voter must choose Guilty. The accused does not vote. It carries automatically once every voter has voted Guilty.'
   else if (v.rule === 'majority') ruleText = 'Majority vote: more than half of the voters must choose Guilty. This rule stays for the rest of this round.'
   else {
     const pres = snap.presidentName || 'The president'
@@ -1865,7 +1870,9 @@ function renderVoteCard(snap, you) {
         <button class="btn vote-yes ${myVote === true ? 'chosen' : ''}" data-action="cast-vote" data-value="1">${canVote ? 'Guilty' : 'Guilty'}</button>
         <button class="btn vote-no ${myVote === false ? 'chosen' : ''}" data-action="cast-vote" data-value="0">Innocent</button>
       </div>
-      <p class="hint" style="margin-top:-2px">${myVote == null ? 'Tap to cast your vote. You can change it until the host completes the vote.' : 'Tap the other option to change your vote.'}</p>`
+      <p class="hint" style="margin-top:-2px">${myVote == null
+        ? (v.rule === 'unanimous' ? 'Tap to cast your vote. A unanimous vote carries automatically once everyone votes Guilty.' : 'Tap to cast your vote. You can change it until the host completes the vote.')
+        : 'Tap the other option to change your vote.'}</p>`
   } else if (isAccused) {
     controls = `<div class="result-flash">You're the one on trial. Make your case — everyone else is voting.</div>`
   } else if (v.rule === 'president' && !you.isAlive && eligible === false) {
@@ -1890,7 +1897,7 @@ function renderVoteCard(snap, you) {
       </div>`
   }
 
-  const passedHtml = v.passed ? `<div class="result-flash clean-result" style="margin-bottom:12px">✓ Enough votes. The host can now complete the vote.</div>` : ''
+  const passedHtml = v.passed ? `<div class="result-flash clean-result" style="margin-bottom:12px">${v.rule === 'unanimous' ? '✓ Everyone voted Guilty. The accusation carries.' : '✓ Enough votes. The host can now complete the vote.'}</div>` : ''
 
   return `
     <div class="vote-card accusation">
@@ -2020,12 +2027,15 @@ function renderDay(snap, you) {
   if (host) {
     let voteBtns = ''
     if (snap.vote) {
+      const autoUnanimous = snap.vote.rule === 'unanimous'
       voteBtns = `
         <div class="host-actions">
-          <button class="btn gold" data-action="host-complete-vote" ${snap.vote.passed ? '' : 'disabled'}>Complete voting & eliminate</button>
+          ${autoUnanimous ? '' : `<button class="btn gold" data-action="host-complete-vote" ${snap.vote.passed ? '' : 'disabled'}>Complete voting & eliminate</button>`}
           <button class="btn ghost" data-action="host-cancel-vote">Close vote without elimination</button>
         </div>
-        <p class="hint">${snap.vote.passed ? `${esc(snap.vote.targetName)} will be eliminated. Their phone will then let them show their role card.` : 'The button unlocks once there are enough votes for the current rule.'}</p>`
+        <p class="hint">${autoUnanimous
+          ? `${snap.vote.votedCount} of ${snap.vote.voters.length} voted. Unanimous votes go through automatically once every voter votes Guilty.`
+          : (snap.vote.passed ? `${esc(snap.vote.targetName)} will be eliminated. Their phone will then let them show their role card.` : 'The button unlocks once there are enough votes for the current rule.')}</p>`
     } else if (snap.presidentVote) {
       voteBtns = `
         <div class="host-actions">
