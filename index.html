@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mafia · Party game for phones</title>
+<meta name="description" content="A phone-led Mafia party game for 4 to 20 players. The app moderates: secret roles, day accusations, night actions, votes and the final handshake.">
+<meta name="theme-color" content="#0f0d14">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Mafia · Party game for phones">
+<meta property="og:description" content="The app is the moderator. Your phone is your secret role card. 4 to 20 players.">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%23b3202a'/%3E%3Ctext x='50' y='74' font-family='Georgia,serif' font-weight='900' font-size='66' text-anchor='middle' fill='%23f6efe2'%3EM%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css?v=1">
+</head>
+<body>
+<div id="app" aria-live="polite"></div>
+<div id="toast" class="toast" hidden></div>
+<noscript><p style="padding:24px;color:#fff">Mafia needs JavaScript to run. Please enable it and reload.</p></noscript>
+<script src="vendor/mqtt.min.js"></script>
+<script src="vendor/jsqr.js"></script>
+<script type="module" src="app.js?v=1"></script>
+</body>
+</html>

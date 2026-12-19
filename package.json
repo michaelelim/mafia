@@ -1,0 +1,8 @@
+{
+  "name": "mafia-party-game",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/"
+  }
+}
