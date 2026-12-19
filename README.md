@@ -27,10 +27,10 @@ First implementation, built on the same static-site + MQTT-over-WebSocket approa
 6. **End of game**
    - All mafia eliminated → **Town wins**.
    - Mafia equal or outnumber the town → **Mafia wins**.
-   - Exactly **2 mafia and 2 civilians** left → **Final handshake**:
-     - All four living players see the other living players as buttons to shake hands with.
+   - Exactly **2 civilians** left with 1 or 2 mafia (2 mafia + 2 civilians, or 1 mafia + 2 civilians) → **Final handshake**. With 1 mafia and 2 civilians the night is skipped and the handshake begins straight away:
+     - All living players see the other living players as buttons to shake hands with.
      - Both civilians choose each other and submit → **Town wins immediately**.
-     - A civilian chooses either mafia → **Mafia wins immediately**.
+     - A civilian chooses a mafia → **Mafia wins immediately**.
      - Mafia choices do not affect the outcome. If a civilian is offline, the host can resolve the round manually (missing hands count against the civilians).
 7. **Play again** returns the same group to the lobby with roles reset.
 
@@ -39,7 +39,7 @@ First implementation, built on the same static-site + MQTT-over-WebSocket approa
 - **The host also plays** and gets a secret role. The host's controls only show public progress, never secret night choices.
 - **The accused does not vote** in their own accusation. Everyone else living votes.
 - **Mafia count by group size:** 1 mafia for 4–5 players, 2 for 6–8, 3 for 9+. The host can override the count in the lobby; the automatic preset follows the number of connected players in the lobby.
-- **Win condition:** mafia win at standard parity (mafia ≥ civilians), except when the alive count is exactly 2 mafia and 2 civilians, which triggers the final handshake round. All mafia eliminated means Town wins.
+- **Win condition:** mafia win at standard parity (mafia ≥ civilians), except when exactly 2 civilians are alive with 1 or 2 mafia: that triggers the final handshake round immediately, skipping the night. All mafia eliminated means Town wins.
 - **Voting rule changes last for the current round only.** A majority motion applies to the current accusation and every later accusation in the same day; each new day resets to unanimous. A President still decides accusations alone while in office, and if the President is on trial the round's rule applies.
 - **Dead players stop voting and acting**, but stay on their phone as spectators and can show their role card at any time. The role card fills the screen so it can be shown to the whole group from across the table.
 - **Doctor** acts before mafia and the save blocks that night's kill; the doctor's last protected player is tracked across nights even if no kill happened.

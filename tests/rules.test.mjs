@@ -175,18 +175,31 @@ test('night kill requires unanimous living mafia and doctor save blocks it', () 
   assert.equal(res.killedId, null)
 })
 
-test('outcome: all mafia dead, parity, and the special 2v2 handshake', () => {
+test('outcome: all mafia dead, parity, and the handshake with two civilians left', () => {
   let s = mkState(['m1', 't1', 't2', 't3'], { m1: 'mafia', t1: 'town', t2: 'town', t3: 'town' }, { m1: false, t1: true, t2: true, t3: true })
   assert.deepEqual(outcomeAfterDeath(s), { phase: 'gameover', winner: 'town', reason: 'allMafiaDead' })
 
+  // 2 mafia + 2 civilians, and 1 mafia + 2 civilians, both go to the final handshake
   s = mkState(['m1', 'm2', 't1', 't2', 't3'], { m1: 'mafia', m2: 'mafia', t1: 'town', t2: 'town', t3: 'town' }, { m1: true, m2: true, t1: true, t2: true, t3: false })
+  assert.deepEqual(outcomeAfterDeath(s), { phase: 'handshake' })
+
+  s = mkState(['m1', 't1', 't2', 't3'], { m1: 'mafia', t1: 'town', t2: 'town', t3: 'town' }, { m1: true, t1: true, t2: true, t3: false })
+  assert.deepEqual(outcomeAfterDeath(s), { phase: 'handshake' })
+
+  // 1 mafia + 2 civilians before a night is skipped straight into the handshake
+  s = mkState(['m1', 't1', 't2'], { m1: 'mafia', t1: 'town', t2: 'town' }, { m1: true, t1: true, t2: true })
   assert.deepEqual(outcomeAfterDeath(s), { phase: 'handshake' })
 
   s = mkState(['m1', 't1', 't2'], { m1: 'mafia', t1: 'town', t2: 'town' }, { m1: true, t1: false, t2: true })
   assert.deepEqual(outcomeAfterDeath(s), { phase: 'gameover', winner: 'mafia', reason: 'parity' })
 
-  s = mkState(['m1', 't1', 't2', 't3', 't4'], { m1: 'mafia', t1: 'town', t2: 'town', t3: 'town', t4: 'town' })
+  // 1 mafia + 3 civilians still plays on
+  s = mkState(['m1', 't1', 't2', 't3'], { m1: 'mafia', t1: 'town', t2: 'town', t3: 'town' }, { m1: true, t1: true, t2: true, t3: true })
   assert.deepEqual(outcomeAfterDeath(s), { phase: 'continue' })
+
+  // 3 mafia + 2 civilians is a standard parity win, not a handshake
+  s = mkState(['m1', 'm2', 'm3', 't1', 't2'], { m1: 'mafia', m2: 'mafia', m3: 'mafia', t1: 'town', t2: 'town' }, { m1: true, m2: true, m3: true, t1: true, t2: true })
+  assert.deepEqual(outcomeAfterDeath(s), { phase: 'gameover', winner: 'mafia', reason: 'parity' })
 })
 
 test('final handshake: civilians must choose each other, reaching for mafia loses at once', () => {
@@ -208,6 +221,25 @@ test('final handshake: civilians must choose each other, reaching for mafia lose
   // still waiting while one civilian has chosen the other
   assert.equal(resolveHandshake(s, { c1: 'c2' }), null)
   assert.equal(resolveHandshake(s, { c1: 'c2', m1: 'c1' }), null)
+})
+
+test('final handshake with 1 mafia and 2 civilians', () => {
+  const s = mkState(['m1', 'c1', 'c2'], { m1: 'mafia', c1: 'town', c2: 'detective' })
+  // both civilians pick each other: town wins even if the mafia picked someone
+  assert.deepEqual(resolveHandshake(s, { m1: 'c1', c1: 'c2', c2: 'c1' }), { winner: 'town', reason: 'handshakeTown' })
+  // a civilian reaching for the mafia loses at once
+  let r = resolveHandshake(s, { c1: 'm1' })
+  assert.equal(r.winner, 'mafia')
+  assert.equal(r.reason, 'handshakeMafia')
+  assert.equal(r.civilianId, 'c1')
+  assert.equal(r.pickedId, 'm1')
+  // one hand for the other civilian is not enough yet
+  assert.equal(resolveHandshake(s, { c1: 'c2' }), null)
+  assert.equal(resolveHandshake(s, { c1: 'c2', m1: 'c1' }), null)
+  // both hands submitted to each other resolves town
+  assert.equal(resolveHandshake(s, { c1: 'c2', c2: 'c1' }).winner, 'town')
+  // host resolve with no hands falls back to a mafia win
+  assert.equal(resolveHandshake(s, {}), null)
 })
 
 test('night step order skips dead or disabled roles', () => {

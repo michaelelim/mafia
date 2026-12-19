@@ -184,13 +184,14 @@ export function outcomeAfterDeath(state) {
   const mafia = alive.filter(id => state.roles[id] === 'mafia').length
   const civilians = alive.length - mafia
   if (mafia === 0) return { phase: 'gameover', winner: 'town', reason: 'allMafiaDead' }
-  if (mafia === 2 && civilians === 2) return { phase: 'handshake' }
+  // Two civilians left with one or two mafia goes straight to the final handshake.
+  if (civilians === 2 && mafia >= 1 && mafia <= 2) return { phase: 'handshake' }
   if (mafia >= civilians) return { phase: 'gameover', winner: 'mafia', reason: 'parity' }
   return { phase: 'continue' }
 }
 
 /**
- * Final 2 civilians + 2 mafia round.
+ * Final 2 civilians against 1 or 2 mafia.
  * The two civilians must pick each other. A civilian picking a mafia loses on the spot.
  * Returns { winner, reason } once decided, or null while the round is still open.
  */
@@ -198,7 +199,7 @@ export function resolveHandshake(state, picks) {
   const alive = livingIds(state)
   const civilians = alive.filter(id => state.roles[id] !== 'mafia')
   const mafia = alive.filter(id => state.roles[id] === 'mafia')
-  if (mafia.length !== 2 || civilians.length !== 2) return null
+  if (civilians.length !== 2 || mafia.length < 1 || mafia.length > 2) return null
   for (const civ of civilians) {
     const picked = picks?.[civ]
     if (!picked) continue

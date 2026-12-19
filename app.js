@@ -5,7 +5,7 @@ import {
   livingIds, livingMafia, presidentDeciding, accusationVoters, effectiveAccusationRule,
   accusationPassed, motionMajorityReached, presidentLeader, startNightStep, resolveNight, outcomeAfterDeath,
   resolveHandshake, winMessage
-} from './rules.js?v=2'
+} from './rules.js?v=3'
 import { genCode, genId, openRoom, roomUrl, parseJoinPayload, clampBroker } from './net.js'
 
 const app = document.getElementById('app')
@@ -553,7 +553,9 @@ function snapshotFor(viewerId) {
     handshake: state.phase === 'handshake' && state.handshake ? {
       living: living.map(id => ({ id, name: nameOf(state, id) })),
       submittedIds: Object.keys(state.handshake.picks),
-      total: living.length
+      total: living.length,
+      mafiaCount: living.filter(id => state.roles[id] === 'mafia').length,
+      civilianCount: living.filter(id => state.roles[id] !== 'mafia').length
     } : null,
     readyCount: inGame ? connectedLiving.filter(id => state.ready[id]).length : 0,
     readyIds: inGame ? living.filter(id => state.ready[id]) : [],
@@ -925,10 +927,26 @@ function startNight() {
   broadcast(true)
 }
 
+function enterHandshake() {
+  const state = session.state
+  state.phase = 'handshake'
+  state.roundStartedAt = Date.now()
+  state.handshake = { picks: {} }
+  state.interlude = null
+  state.night = null
+  state.vote = null
+  state.presidentVote = null
+  state.timer = null
+  state.version += 1
+  resetUiForPhase()
+  broadcast(true)
+}
+
 function hostStartNight() {
   const state = session.state
   if (state.phase !== 'day') return
   if (state.vote || state.presidentVote) { toast('Close the open vote first.'); return }
+  if (outcomeAfterDeath(state).phase === 'handshake') { enterHandshake(); return }
   startNight()
 }
 
@@ -1074,17 +1092,7 @@ function hostContinue() {
     resetUiForPhase()
     broadcast(true)
   } else if (outcome.phase === 'handshake') {
-    state.phase = 'handshake'
-    state.roundStartedAt = Date.now()
-    state.handshake = { picks: {} }
-    state.interlude = null
-    state.night = null
-    state.vote = null
-    state.presidentVote = null
-    state.timer = null
-    state.version += 1
-    resetUiForPhase()
-    broadcast(true)
+    enterHandshake()
   } else if (prevKind === 'day_result') {
     startNight()
   } else {
@@ -2326,7 +2334,9 @@ function renderNightResult(snap, you) {
 
 function renderHandshake(snap, you) {
   const host = isHostDevice()
-  const hs = snap.handshake || { living: [], submittedIds: [], total: 4 }
+  const hs = snap.handshake || { living: [], submittedIds: [], total: 4, mafiaCount: 2, civilianCount: 2 }
+  const civiliansCount = hs.civilianCount ?? 2
+  const mafiaCount = hs.mafiaCount ?? 2
   const alive = you.isAlive && !!you.handshake
   const submittedIds = hs.submittedIds || []
 
@@ -2353,7 +2363,7 @@ function renderHandshake(snap, you) {
         <p class="hint center">Choose carefully. Once you submit, you cannot change your hand.</p>`
     }
   } else {
-    body = `<div class="night-wait"><strong>The final four are deciding.</strong><span>Each living player is choosing someone to shake hands with. Watch the status below.</span></div>`
+    body = `<div class="night-wait"><strong>The final ${hs.total} are deciding.</strong><span>Each living player is choosing someone to shake hands with. Watch the status below.</span></div>`
   }
 
   return `
@@ -2361,9 +2371,9 @@ function renderHandshake(snap, you) {
       <div class="phase">
         ${topbarHtml(snap, 'Final round')}
         <div class="handshake-card">
-          <div class="eyebrow" style="color:var(--gold-soft)">2 civilians · 2 mafia</div>
+          <div class="eyebrow" style="color:var(--gold-soft)">${civiliansCount} civilians · ${mafiaCount} mafia</div>
           <h2>Find a civilian. Shake their hand.</h2>
-          <p>The two civilians must both choose each other and submit. If both do, the civilians win on the spot. If a civilian reaches for either mafia, the mafia win immediately.</p>
+          <p>The two civilians must both choose each other and submit. If both do, the civilians win on the spot. If a civilian reaches for a mafia, the mafia win immediately.</p>
           <div class="waiting-hands">${handChips}</div>
         </div>
         ${body}
