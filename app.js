@@ -1,11 +1,11 @@
 import qrcode from './vendor/qrcode.mjs'
-import { initAudio, unlockAudio, playCue, startMusic, stopMusic, configureMusicForRole, duckMusic, tickCountdown } from './audio.js?v=1'
+import { initAudio, unlockAudio, playCue, startMusic, stopMusic, configureMusicForRole, duckMusic, tickCountdown, playVoiceSequence, stopVoice } from './audio.js?v=2'
 import {
-  MAX_PLAYERS, MIN_PLAYERS, ROLE_LABELS, validateSettings, clampMafiaCount, maxMafiaFor, recommendedMafiaFor, assignRoles,
+  MAX_PLAYERS, MIN_PLAYERS, ROLE_LABELS, MAFIA_COLOURS, validateSettings, clampMafiaCount, maxMafiaFor, recommendedMafiaFor, assignRoles,
   livingIds, livingMafia, presidentDeciding, accusationVoters, effectiveAccusationRule,
   accusationPassed, motionMajorityReached, presidentLeader, startNightStep, resolveNight, outcomeAfterDeath,
   resolveHandshake, winMessage
-} from './rules.js?v=3'
+} from './rules.js?v=4'
 import { genCode, genId, openRoom, roomUrl, parseJoinPayload, clampBroker } from './net.js'
 
 const app = document.getElementById('app')
@@ -29,7 +29,7 @@ const ROLE_INFO = {
     kicker: 'Your secret role',
     title: 'Mafia',
     desc: 'Stay hidden, blend in by day, and help your team take out the town at night.',
-    rule: 'Each night, every living mafia must vote for the same townsperson. If the mafia split their votes, nobody dies that night.'
+    rule: 'Each night the mafia wake one at a time in colour order. Each picks a target blind; nobody sees the other picks. If every living mafia picks the same townsperson, that player dies. Your colour is how the narrator calls you.'
   },
   doctor: {
     icon: '🩺',
@@ -52,6 +52,47 @@ const ROLE_INFO = {
     desc: 'You have no night action. Your weapon is the daytime discussion and the vote.',
     rule: 'Talk, accuse and vote during the day. Help the town find every mafia before the mafia outnumber you.'
   }
+}
+
+/** Stable colour for a mafia player by their place in the game's mafia order. */
+function mafiaColourFor(state, id) {
+  if (!state || state.roles?.[id] !== 'mafia') return null
+  const order = Array.isArray(state.mafiaOrder) ? state.mafiaOrder : []
+  const idx = order.indexOf(id)
+  if (idx < 0) return null
+  const c = MAFIA_COLOURS[idx % MAFIA_COLOURS.length]
+  return { ...c, index: idx }
+}
+
+function hashId(id) {
+  let h = 0
+  for (let i = 0; i < String(id).length; i++) h = (Math.imul(h, 31) + String(id).charCodeAt(i)) >>> 0
+  return h
+}
+
+const TOWN_ART_VARIANTS = 3
+const ART_AVAILABLE = new Set([
+  'mafia-blue', 'mafia-red', 'mafia-gold',
+  'doctor', 'detective',
+  'town-1', 'town-2', 'town-3'
+])
+
+function rolePortraitSrc(role, colour, viewerId) {
+  let key
+  if (role === 'mafia') key = `mafia-${colour?.key || 'blue'}`
+  else if (role === 'doctor') key = 'doctor'
+  else if (role === 'detective') key = 'detective'
+  else key = `town-${1 + (hashId(viewerId || 'town') % TOWN_ART_VARIANTS)}`
+  if (!ART_AVAILABLE.has(key)) return null
+  return `./art/${key}.webp`
+}
+
+function rolePortraitHtml(role, colour, viewerId) {
+  const info = ROLE_INFO[role] || ROLE_INFO.town
+  const src = rolePortraitSrc(role, colour, viewerId)
+  const style = colour ? ` style="--mafia-colour:${colour.hex};border-color:${colour.hex}"` : ''
+  const img = src ? `<img src="${esc(src)}" alt="">` : ''
+  return `<div class="role-portrait"${style}><span class="role-portrait-fallback" aria-hidden="true">${info.icon}</span>${img}</div>`
 }
 
 let session = null
@@ -399,6 +440,7 @@ function createInitialState(code, hostId, hostName) {
     mafiaAuto: true,
     dayRule: 'unanimous',
     roles: {},
+    mafiaOrder: [],
     alive: {},
     ready: {},
     day: 0,
@@ -419,6 +461,48 @@ function createInitialState(code, hostId, hostName) {
     winner: null,
     winReason: null
   }
+}
+
+function currentMafiaActor(state) {
+  const n = state?.night
+  if (!n || n.step !== 'mafia') return null
+  const queue = Array.isArray(n.mafiaQueue) ? n.mafiaQueue : []
+  const idx = n.mafiaIndex || 0
+  return idx < queue.length ? queue[idx] : null
+}
+
+function nightVoiceText(state, n) {
+  if (!n) return ''
+  if (n.step === 'doctor') return 'Doctor, open your eyes and choose someone to protect.'
+  if (n.step === 'mafia') {
+    const actor = currentMafiaActor(state)
+    const colour = actor ? mafiaColourFor(state, actor) : null
+    return colour
+      ? `${colour.name} Mafia, open your eyes and choose someone to kill.`
+      : 'Mafia, open your eyes and choose someone to kill.'
+  }
+  if (n.step === 'detective') return 'Detective, open your eyes and choose someone to investigate.'
+  return 'All night actions are in. The night is nearly over.'
+}
+
+function colourOpenKey(colour) { return colour ? 'mafia_open_' + colour.key : null }
+function colourCloseKey(colour) { return colour ? 'mafia_close_' + colour.key : null }
+
+function nextNightOpenKeys(state) {
+  const n = state.night
+  if (!n) return []
+  if (n.step === 'doctor') return ['doctor_open']
+  if (n.step === 'mafia') {
+    const actor = currentMafiaActor(state)
+    const colour = actor ? mafiaColourFor(state, actor) : null
+    return colour ? [colourOpenKey(colour)] : []
+  }
+  if (n.step === 'detective') return ['detective_open']
+  return []
+}
+
+function nightStartVoiceKeys(state) {
+  return ['night_close', ...nextNightOpenKeys(state)]
 }
 
 function snapshotFor(viewerId) {
@@ -495,14 +579,15 @@ function snapshotFor(viewerId) {
   let night = null
   if (state.night) {
     const n = state.night
-    const maf = livingMafia(state)
+    const queue = Array.isArray(n.mafiaQueue) ? n.mafiaQueue : []
     night = {
       number: n.number,
       step: n.step,
       doctorDone: !!n.doctorSaveId,
-      mafiaVoted: maf.filter(id => !!n.mafiaVotes[id]).length,
-      mafiaTotal: maf.length,
-      detectiveDone: !!n.detectivePick
+      mafiaVoted: queue.filter(id => !!n.mafiaVotes[id]).length,
+      mafiaTotal: queue.length,
+      detectiveDone: !!n.detectivePick,
+      voiceText: nightVoiceText(state, n)
     }
   }
 
@@ -512,6 +597,7 @@ function snapshotFor(viewerId) {
       id,
       name: nameOf(state, id),
       role: state.roles[id],
+      colour: state.roles[id] === 'mafia' ? mafiaColourFor(state, id) : null,
       alive: !!state.alive[id]
     })).sort((a, b) => {
       const rank = r => r === 'mafia' ? 0 : r === 'doctor' ? 1 : r === 'detective' ? 2 : 3
@@ -581,6 +667,7 @@ function viewerYou(state, viewerId, inGame, living) {
     role,
     isAlive: alive,
     isHost: !!p?.isHost,
+    mafiaColour: role === 'mafia' ? mafiaColourFor(state, viewerId) : null,
     connected: !!p?.connected,
     ready: !!state.ready[viewerId],
     mafiaTeam: null,
@@ -596,9 +683,11 @@ function viewerYou(state, viewerId, inGame, living) {
   if (inGame && role === 'mafia') {
     you.mafiaTeam = Object.keys(state.roles)
       .filter(id => state.roles[id] === 'mafia')
+      .sort((a, b) => (state.mafiaOrder || []).indexOf(a) - (state.mafiaOrder || []).indexOf(b))
       .map(id => ({
         id,
         name: nameOf(state, id),
+        colour: mafiaColourFor(state, id),
         alive: !!state.alive[id],
         connected: id === session.selfId || !!state.players[id]?.connected
       }))
@@ -632,12 +721,16 @@ function viewerYou(state, viewerId, inGame, living) {
         targets: n.step === 'doctor' ? living.filter(id => id !== state.lastDoctorSaveId) : []
       }
     } else if (role === 'mafia') {
+      const actorId = currentMafiaActor(state)
+      const isTurn = n.step === 'mafia' && actorId === viewerId && !n.mafiaVotes[viewerId]
       you.night = {
         role,
         step: n.step,
-        targets: n.step === 'mafia' ? living.filter(id => state.roles[id] !== 'mafia') : [],
-        votes: Object.fromEntries(Object.entries(n.mafiaVotes).filter(([id]) => state.roles[id] === 'mafia')),
-        myVote: n.mafiaVotes[viewerId] || null
+        colour: mafiaColourFor(state, viewerId),
+        isTurn,
+        targets: isTurn ? living.filter(id => state.roles[id] !== 'mafia') : [],
+        myVote: n.mafiaVotes[viewerId] || null,
+        myVoteName: n.mafiaVotes[viewerId] ? nameOf(state, n.mafiaVotes[viewerId]) : null
       }
     } else if (role === 'detective') {
       const result = (state.investigations[viewerId] || []).find(r => r.night === n.number) || null
@@ -837,6 +930,9 @@ function hostStartGame() {
   if (!check.ok) { toast(check.error); return }
   state.settings = { mafiaCount: check.mafiaCount, doctor: check.doctor, detective: check.detective }
   state.roles = assignRoles(ids, state.settings)
+  state.mafiaOrder = Object.keys(state.roles)
+    .filter(id => state.roles[id] === 'mafia')
+    .sort((a, b) => nameOf(state, a).localeCompare(nameOf(state, b)) || String(a).localeCompare(String(b)))
   state.alive = Object.fromEntries(ids.map(id => [id, true]))
   state.ready = {}
   state.dayRule = 'unanimous'
@@ -914,10 +1010,14 @@ function startNight() {
   state.interlude = null
   state.nightCount += 1
   state.roundStartedAt = Date.now()
+  const mafiaQueue = (state.mafiaOrder || []).filter(id => state.alive[id] && state.roles[id] === 'mafia')
+  for (const id of livingMafia(state)) if (!mafiaQueue.includes(id)) mafiaQueue.push(id)
   state.night = {
     number: state.nightCount,
     step: startNightStep(state),
     doctorSaveId: null,
+    mafiaQueue,
+    mafiaIndex: 0,
     mafiaVotes: {},
     detectivePick: null
   }
@@ -925,6 +1025,7 @@ function startNight() {
   state.version += 1
   resetUiForPhase()
   broadcast(true)
+  playVoiceSequence(nightStartVoiceKeys(state))
 }
 
 function enterHandshake() {
@@ -1024,11 +1125,27 @@ function hostCancelPresidentVote() {
 function hostAdvanceNightStep() {
   const state = session.state
   if (state.phase !== 'night' || !state.night) return
-  if (state.night.step === 'resolve') return
-  state.night.step = advanceNightStep(state, state.night.step)
+  const n = state.night
+  if (n.step === 'resolve') return
+  const prev = n.step
+  let voice = []
+  if (prev === 'doctor') {
+    n.step = advanceNightStep(state, 'doctor')
+    voice = ['doctor_close', ...nextNightOpenKeys(state)]
+  } else if (prev === 'mafia') {
+    const actorId = currentMafiaActor(state)
+    const colour = actorId ? mafiaColourFor(state, actorId) : null
+    n.mafiaIndex = (n.mafiaQueue || []).length
+    n.step = advanceNightStep(state, 'mafia')
+    voice = [colourCloseKey(colour), ...nextNightOpenKeys(state)]
+  } else {
+    n.step = advanceNightStep(state, 'detective')
+    voice = ['detective_close']
+  }
   state.version += 1
   resetUiForPhase()
   broadcast(true)
+  playVoiceSequence(voice.filter(Boolean))
 }
 
 function hostResolveNight() {
@@ -1046,6 +1163,7 @@ function hostResolveNight() {
   state.version += 1
   resetUiForPhase()
   broadcast(true)
+  playVoiceSequence(['dawn_open'])
 }
 
 function finalizeHandshake(result) {
@@ -1110,6 +1228,7 @@ function hostPlayAgain() {
   }
   state.phase = 'lobby'
   state.roles = {}
+  state.mafiaOrder = []
   state.alive = {}
   state.ready = {}
   state.day = 0
@@ -1297,16 +1416,32 @@ function applyGameIntent(peerId, msg) {
     state.version += 1
     resetUiForPhase()
     broadcast(true)
+    playVoiceSequence(['doctor_close', ...nextNightOpenKeys(state)].filter(Boolean))
     return
   }
 
   if (msg.type === 'mafiaKill') {
     if (state.phase !== 'night' || !state.night || state.night.step !== 'mafia') return
     if (!state.alive[peerId] || state.roles[peerId] !== 'mafia') return
+    if (currentMafiaActor(state) !== peerId) return
+    if (state.night.mafiaVotes[peerId]) return
     const targetId = String(msg.targetId || '')
     if (!targetId || !state.alive[targetId] || state.roles[targetId] === 'mafia') return
+    const colour = mafiaColourFor(state, peerId)
     state.night.mafiaVotes[peerId] = targetId
-    bump()
+    state.night.mafiaIndex = (state.night.mafiaIndex || 0) + 1
+    const voice = [colourCloseKey(colour)]
+    const nextActor = currentMafiaActor(state)
+    if (nextActor) {
+      voice.push(colourOpenKey(mafiaColourFor(state, nextActor)))
+    } else {
+      state.night.step = advanceNightStep(state, 'mafia')
+      voice.push(...nextNightOpenKeys(state))
+    }
+    state.version += 1
+    resetUiForPhase()
+    broadcast(true)
+    playVoiceSequence(voice.filter(Boolean))
     return
   }
 
@@ -1326,6 +1461,7 @@ function applyGameIntent(peerId, msg) {
     state.version += 1
     resetUiForPhase()
     broadcast(true)
+    playVoiceSequence(['detective_close'])
     return
   }
 
@@ -1565,13 +1701,26 @@ function topbarHtml(snap, label = '') {
 
 function roleHeroHtml(role, you, { modal = false } = {}) {
   const info = ROLE_INFO[role] || ROLE_INFO.town
+  const colour = role === 'mafia' ? you?.mafiaColour : null
+  const title = colour ? `${colour.name} Mafia` : info.title
+  const desc = colour
+    ? `You are the ${colour.name} Mafia. Stay hidden by day, and when the narrator calls "${colour.name} Mafia", open your eyes and pick someone to kill.`
+    : info.desc
+  const heroStyle = colour
+    ? ` style="--mafia-colour:${colour.hex};--mafia-soft:${colour.soft};--mafia-bg:${colour.hex}30;border-color:${colour.hex}"`
+    : ''
   let extra = ''
   if (role === 'mafia' && you?.mafiaTeam?.length) {
     extra += `
       <div class="team-list" aria-label="Your mafia team">
-        ${you.mafiaTeam.map(m => `<span class="team-chip ${m.alive ? '' : 'dead'}">${esc(m.name)}${m.id === you.id ? ' (you)' : ''}${m.alive ? '' : ' · out'}</span>`).join('')}
+        ${you.mafiaTeam.map(m => {
+          const c = m.colour
+          const chipStyle = c ? ` style="--chip-colour:${c.hex};--chip-soft:${c.soft}"` : ''
+          const cName = c ? `${c.name} Mafia` : 'Mafia'
+          return `<span class="team-chip mafia-chip ${m.alive ? '' : 'dead'}"${chipStyle}><i class="colour-dot"></i>${esc(cName)} · ${esc(m.name)}${m.id === you.id ? ' (you)' : ''}${m.alive ? '' : ' · out'}</span>`
+        }).join('')}
       </div>
-      <p class="hint" style="color:var(--muted-light)">Your fellow mafia can see this same team list.</p>`
+      <p class="hint" style="color:var(--muted-light)">Mafia picks are blind: each of you chooses alone when the narrator calls your colour.</p>`
   }
   if (role === 'detective' && you?.investigations?.length) {
     extra += `
@@ -1580,15 +1729,15 @@ function roleHeroHtml(role, you, { modal = false } = {}) {
       </ul>`
   }
   return `
-    <div class="role-hero role-${role}">
-      <div class="role-icon" aria-hidden="true">${info.icon}</div>
+    <div class="role-hero role-${role}${colour ? ' role-mafia-' + colour.key : ''}"${heroStyle}>
+      ${rolePortraitHtml(role, colour, you?.id || '')}
       <div class="role-kicker">${info.kicker}</div>
-      <div class="role-name">${info.title}</div>
-      <p class="role-desc">${info.desc}</p>
+      <div class="role-name">${esc(title)}</div>
+      <p class="role-desc">${esc(desc)}</p>
       ${extra}
       <div class="role-rule" style="margin-top:16px;text-align:left">
         <h4>How it works</h4>
-        <p>${info.rule}</p>
+        <p>${esc(info.rule)}</p>
       </div>
       ${modal ? '<p class="hint" style="color:var(--muted-light)">Hold your phone up to show this card, then tap anywhere to hide it.</p>' : ''}
     </div>`
@@ -2157,41 +2306,54 @@ function renderNightActionHtml(snap, you) {
   }
 
   if (role === 'mafia') {
-    const teamNames = (you.mafiaTeam || []).filter(m => m.alive)
-    const voteList = teamNames.map(m => {
-      const targetId = n.votes[m.id]
-      const targetName = targetId ? (snap.players.find(p => p.id === targetId)?.name || 'a target') : null
-      return `<li class="voter-row"><span>${esc(m.name)}${m.id === you.id ? ' <em style="font-style:normal;color:var(--red-bright);font-size:.7rem">You</em>' : ''}</span><span class="vote-state ${targetId ? 'yes' : 'wait'}">${targetId ? `→ ${esc(targetName)}` : 'Not voted yet'}</span></li>`
+    const colour = n.colour || { key: 'blue', name: 'Blue', hex: '#5b9dff', soft: '#cfe2ff' }
+    const cardStyle = `--mafia-colour:${colour.hex};--mafia-soft:${colour.soft};--mafia-bg:${colour.hex}20`
+    const teamLine = (you.mafiaTeam || []).map(m => {
+      const c = m.colour
+      const chipStyle = c ? ` style="--chip-colour:${c.hex};--chip-soft:${c.soft}"` : ''
+      const cName = c ? `${c.name} Mafia` : 'Mafia'
+      return `<span class="team-chip mafia-chip ${m.alive ? '' : 'dead'}"${chipStyle}><i class="colour-dot"></i>${esc(cName)} · ${esc(m.name)}${m.id === you.id ? ' (you)' : ''}${m.alive ? '' : ' · out'}</span>`
     }).join('')
-    if (step === 'mafia') {
+    if (step === 'mafia' && n.isTurn) {
       const names = n.targets.map(id => ({ id, name: snap.players.find(p => p.id === id)?.name || 'Player' }))
       const selected = ui.mafiaPick || null
-      const myVote = n.myVote || null
-      const chooseLabel = !selected
-        ? 'Select a target'
-        : selected === myVote ? 'Your vote is locked here · tap another to change' : (myVote ? 'Change vote' : 'Confirm kill vote')
       return `
-        <div class="card-dark" style="border-color:rgba(230,69,78,.5);background:linear-gradient(160deg,rgba(195,38,47,.16),rgba(255,255,255,.03))">
-          <div class="eyebrow" style="color:var(--red-bright)">Mafia · your move</div>
-          <h3 style="font-family:var(--serif);font-size:1.5rem;margin:6px 0 6px">Who do you want to kill tonight?</h3>
-          <p class="hint" style="margin:0 0 10px">All living mafia must vote for the same person. If the votes are split, nobody dies.</p>
-          <div class="team-list" style="justify-content:flex-start;margin:0 0 10px">
-            ${(you.mafiaTeam || []).map(m => `<span class="team-chip ${m.alive ? '' : 'dead'}">${esc(m.name)}${m.id === you.id ? ' (you)' : ''}${m.alive ? '' : ' · out'}</span>`).join('')}
+        <div class="card-dark mafia-action-card" style="${cardStyle}">
+          <div class="eyebrow" style="color:${colour.soft}">${esc(colour.name)} Mafia · your turn</div>
+          <h3 style="font-family:var(--serif);font-size:1.5rem;margin:6px 0 6px">Open your eyes. Who do you want to kill?</h3>
+          <p class="hint" style="margin:0 0 10px">Pick one living townsperson. Your choice is blind: you will not see the other mafia's picks, and they will not see yours.</p>
+          <div class="team-list" style="justify-content:flex-start;margin:0 0 10px">${teamLine}</div>
+          ${targetGridHtml(names, selected, 'mafia-pick', { danger: true })}
+          <div class="row" style="justify-content:flex-end;margin-bottom:4px">
+            <button class="btn primary" data-action="confirm-mafia" ${selected ? '' : 'disabled'}>${selected ? `Kill ${esc(names.find(x => x.id === selected)?.name || 'them')}` : 'Select a target'}</button>
           </div>
-          ${targetGridHtml(names, selected || myVote, 'mafia-pick', { danger: true })}
-          <div class="row" style="justify-content:flex-end;margin-bottom:10px">
-            <button class="btn primary" data-action="confirm-mafia" ${selected && selected !== myVote ? '' : 'disabled'}>${chooseLabel}</button>
-          </div>
-          <div class="eyebrow" style="color:var(--muted-light);margin-bottom:6px">Mafia votes · only mafia can see this</div>
-          <ul class="voter-list" style="margin-bottom:0">${voteList || '<li class="voter-row">No living mafia.</li>'}</ul>
+          <p class="hint" style="margin:8px 0 0">When you confirm, your hand is locked and you close your eyes.</p>
+        </div>`
+    }
+    if (n.myVote) {
+      return `
+        <div class="card-dark mafia-action-card" style="${cardStyle}">
+          <div class="eyebrow" style="color:${colour.soft}">${esc(colour.name)} Mafia</div>
+          <h3 style="font-family:var(--serif);font-size:1.4rem;margin:6px 0 8px">${step === 'resolve' ? 'Waiting for the night to resolve…' : 'Choice locked. Close your eyes.'}</h3>
+          <p class="hint" style="margin:0 0 10px">You chose <b style="color:var(--mafia-soft)">${esc(n.myVoteName || 'a target')}</b>.${step === 'mafia' ? ' Keep your eyes closed while the other mafia are called.' : ''}</p>
+          <div class="team-list" style="justify-content:flex-start;margin:0">${teamLine}</div>
+        </div>`
+    }
+    if (step === 'mafia' || step === 'doctor') {
+      return `
+        <div class="card-dark mafia-action-card" style="${cardStyle}">
+          <div class="eyebrow" style="color:${colour.soft}">${esc(colour.name)} Mafia</div>
+          <h3 style="font-family:var(--serif);font-size:1.4rem;margin:6px 0 8px">Keep your eyes closed.</h3>
+          <p class="hint" style="margin:0 0 10px">${step === 'doctor' ? 'Night has fallen. ' : ''}Wait until the narrator calls <b style="color:var(--mafia-soft)">${esc(colour.name)} Mafia</b>.</p>
+          <div class="team-list" style="justify-content:flex-start;margin:0">${teamLine}</div>
         </div>`
     }
     return `
-      <div class="card-dark" style="border-color:rgba(230,69,78,.35)">
-        <div class="eyebrow" style="color:var(--red-bright)">Mafia</div>
-        <h3 style="font-family:var(--serif);font-size:1.4rem;margin:6px 0 8px">${n.step === 'resolve' ? 'Waiting for the night to resolve…' : 'The others are still moving.'}</h3>
-        ${n.myVote ? `<p class="hint" style="margin:0 0 10px">Your kill vote: <b style="color:var(--paper)">${esc(snap.players.find(p => p.id === n.myVote)?.name || 'a target')}</b></p>` : '<p class="hint" style="margin:0 0 10px">You did not vote for a kill this night.</p>'}
-        <ul class="voter-list" style="margin-bottom:0">${voteList}</ul>
+      <div class="card-dark mafia-action-card" style="${cardStyle}">
+        <div class="eyebrow" style="color:${colour.soft}">${esc(colour.name)} Mafia</div>
+        <h3 style="font-family:var(--serif);font-size:1.4rem;margin:6px 0 8px">${step === 'resolve' ? 'Waiting for the night to resolve…' : 'The night moves on without you.'}</h3>
+        <p class="hint" style="margin:0 0 10px">You did not pick a target this night.</p>
+        <div class="team-list" style="justify-content:flex-start;margin:0">${teamLine}</div>
       </div>`
   }
 
@@ -2240,7 +2402,7 @@ function renderNight(snap, you) {
   }
   const progress = []
   if (snap.settings.doctor) progress.push(`<span class="chip ${n.doctorDone ? 'gold' : 'outline'}">Doctor ${n.doctorDone ? '✓' : '…'}</span>`)
-  progress.push(`<span class="chip ${n.mafiaTotal > 0 && n.mafiaVoted >= n.mafiaTotal ? 'gold' : 'outline'}">Mafia votes ${n.mafiaVoted} / ${n.mafiaTotal}</span>`)
+  progress.push(`<span class="chip ${n.mafiaTotal > 0 && n.mafiaVoted >= n.mafiaTotal ? 'gold' : 'outline'}">Mafia picks ${n.mafiaVoted} / ${n.mafiaTotal}</span>`)
   if (snap.settings.detective) progress.push(`<span class="chip ${n.detectiveDone ? 'gold' : 'outline'}">Detective ${n.detectiveDone ? '✓' : '…'}</span>`)
 
   let hostNight = ''
@@ -2249,7 +2411,7 @@ function renderNight(snap, you) {
     if (n.step === 'resolve') {
       actionBtn = `<button class="btn gold" data-action="host-resolve-night">Resolve the night</button>`
     } else if (n.step === 'mafia') {
-      actionBtn = `<button class="btn dark" data-action="host-next-step">${n.mafiaTotal > 0 && n.mafiaVoted >= n.mafiaTotal ? 'All mafia have voted · Continue' : 'Continue without waiting'}</button>`
+      actionBtn = `<button class="btn dark" data-action="host-next-step">${n.mafiaVoted > 0 ? 'Skip remaining mafia' : 'Skip mafia'}</button>`
     } else if (n.step === 'doctor') {
       actionBtn = `<button class="btn dark" data-action="host-next-step">Skip doctor</button>`
     } else if (n.step === 'detective') {
@@ -2257,7 +2419,7 @@ function renderNight(snap, you) {
     }
     hostNight = hostBarHtml(`
       <div class="host-actions">${actionBtn}</div>
-      <p class="hint">Night choices stay private on each player's phone — even the host does not see who saved or killed whom. Only continue or resolve when the active role has acted (or cannot act because that player is offline).</p>`)
+      <p class="hint">Night choices stay private on each player's phone — even the host does not see who saved or killed whom. The narrator speaks from this device, so keep it unmuted and nearby. Only skip when the active role is offline or cannot act.</p>`)
   }
 
   let deadOrAction = ''
@@ -2278,6 +2440,10 @@ function renderNight(snap, you) {
             <h2>${esc(stepTitles[n.step] || 'Night falls.')}</h2>
             <p>${n.step === 'resolve' ? 'All night actions are in. The host will resolve the night.' : 'Actions are private. Watch your own phone and stay quiet.'}</p>
           </div>
+        </div>
+        <div class="narrator-banner" aria-live="polite">
+          <span class="narrator-mark" aria-hidden="true">🔊</span>
+          <div><div class="eyebrow">Narrator</div><div class="narrator-line">${esc(n.voiceText || 'Close your eyes.')}</div></div>
         </div>
         <div class="vote-progress" style="justify-content:center;margin-bottom:14px">${progress.join('')}</div>
         ${deadOrAction}
@@ -2403,8 +2569,10 @@ function renderGameover(snap, you) {
       const name = p?.name || 'Player'
       const pick = hs.picks[id]
       const pickName = pick ? (snap.players.find(x => x.id === pick)?.name || 'Player') : null
-      const pickRole = pick ? (reveal.find(r => r.id === pick)?.role || '') : ''
-      return `<div><b>${esc(name)}</b> reached for ${pickName ? `${esc(pickName)} <span style="opacity:.7">(${esc(ROLE_LABELS[pickRole] || pickRole)})</span>` : 'nobody'}</div>`
+      const pickedRow = pick ? reveal.find(r => r.id === pick) : null
+      const pickRole = pickedRow?.role || ''
+      const pickLabel = pickRole === 'mafia' && pickedRow?.colour ? `${pickedRow.colour.name} Mafia` : (ROLE_LABELS[pickRole] || pickRole)
+      return `<div><b>${esc(name)}</b> reached for ${pickName ? `${esc(pickName)} <span style="opacity:.7">(${esc(pickLabel)})</span>` : 'nobody'}</div>`
     }).join('')
     hsHtml = `
       <div class="card-dark">
@@ -2414,13 +2582,15 @@ function renderGameover(snap, you) {
   }
 
   const roleRows = reveal.map(r => {
-    const label = ROLE_LABELS[r.role] || r.role
+    const colour = r.colour || null
+    const label = r.role === 'mafia' && colour ? `${colour.name} Mafia` : (ROLE_LABELS[r.role] || r.role)
+    const badgeStyle = colour ? ` style="--badge-colour:${colour.hex};--badge-soft:${colour.soft}"` : ''
     return `
       <li class="role-reveal-row ${r.alive ? '' : 'is-dead'}">
         <span class="avatar ${r.alive ? '' : 'dead'}" style="width:28px;height:28px;font-size:.66rem">${esc(initials(r.name))}</span>
         <span>${esc(r.name)}${r.id === you.id ? ' <em style="font-style:normal;color:var(--gold-soft);font-size:.7rem">You</em>' : ''}</span>
         <span style="font-size:.72rem;color:var(--muted-light)">${r.alive ? 'Alive' : 'Out'}</span>
-        <span class="role-badge ${r.role}">${esc(label)}</span>
+        <span class="role-badge ${r.role}${colour ? ' colour-badge' : ''}"${badgeStyle}>${esc(label)}</span>
       </li>`
   }).join('')
 
@@ -2456,6 +2626,7 @@ function resetAudioKeys() {
   audioPhaseKey = ''
   audioVoteKey = ''
   audioRuleKey = ''
+  stopVoice()
   stopMusic()
 }
 
@@ -2485,9 +2656,9 @@ function updateAudioForSnapshot(snap) {
     } else if (phase === 'day_result') {
       playCue('eliminate')
     } else if (phase === 'night') {
-      playCue('nightfall')
+      if (role !== 'host') playCue('nightfall')
     } else if (phase === 'night_result') {
-      playCue(snap.interlude?.playerId ? 'kill' : 'safe')
+      if (role !== 'host') playCue(snap.interlude?.playerId ? 'kill' : 'safe')
     } else if (phase === 'handshake') {
       playCue('handshake')
     } else if (phase === 'gameover') {

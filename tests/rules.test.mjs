@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   MAX_PLAYERS, MIN_PLAYERS, validateSettings, maxMafiaFor, clampMafiaCount, recommendedMafiaFor, assignRoles,
   accusationVoters, effectiveAccusationRule, accusationPassed, motionMajorityReached,
-  presidentLeader, startNightStep, resolveNight, outcomeAfterDeath, resolveHandshake
+  presidentLeader, startNightStep, resolveNight, outcomeAfterDeath, resolveHandshake, MAFIA_COLOURS
 } from '../rules.js'
 
 function mkState(playerIds, roles, alive) {
@@ -251,4 +251,16 @@ test('night step order skips dead or disabled roles', () => {
   assert.equal(startNightStep(s), 'detective')
   s.alive.det = false
   assert.equal(startNightStep(s), 'resolve')
+})
+
+test('mafia colours are distinct and cover the maximum of 9 mafia', () => {
+  assert.ok(MAFIA_COLOURS.length >= 9)
+  assert.equal(new Set(MAFIA_COLOURS.map(c => c.key)).size, MAFIA_COLOURS.length)
+  assert.equal(new Set(MAFIA_COLOURS.map(c => c.name)).size, MAFIA_COLOURS.length)
+  assert.equal(new Set(MAFIA_COLOURS.map(c => c.hex)).size, MAFIA_COLOURS.length)
+  assert.equal(MAFIA_COLOURS[0].name, 'Blue')
+  for (const c of MAFIA_COLOURS) {
+    assert.match(c.hex, /^#[0-9a-f]{6}$/i)
+    assert.ok(c.soft && c.name && c.key)
+  }
 })

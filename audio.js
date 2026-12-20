@@ -1,6 +1,6 @@
 /* Mafia audio: Web Audio playback for dark-noir SFX, four music beds, ducking and mute. */
 
-const MANIFEST_PATH = './audio/manifest.json?v=1'
+const MANIFEST_PATH = './audio/manifest.json?v=2'
 const AUDIO_DIR = './audio/'
 const MUSIC_LEVEL = 1
 const DUCK_FACTOR = 0.34
@@ -22,6 +22,8 @@ let desiredTrack = 'music'
 let currentTrack = 'music'
 let duckTimer = null
 let lastCue = null
+let lastVoice = null
+let voiceSources = []
 let lastTick = { key: '', second: null }
 
 function loadPref(key) {
@@ -155,6 +157,47 @@ export function playCue(key) {
   } catch (e) {}
 }
 
+/** Stop any queued narrator voice lines (used when leaving a room or muting). */
+export function stopVoice() {
+  for (const src of voiceSources) {
+    try { src.stop() } catch (e) {}
+  }
+  voiceSources = []
+}
+
+/**
+ * Play narrator voice lines back to back with a short gap, on the host device only.
+ * Keys are manifest keys such as 'night_close', 'doctor_open' or 'mafia_open_blue'.
+ */
+export function playVoiceSequence(keys, gapMs = 700) {
+  if (!ctx || muted) return
+  const list = (Array.isArray(keys) ? keys : [keys]).filter(Boolean)
+  if (!list.length) return
+  const playable = list.filter(key => buffers.has(key))
+  if (!playable.length) return
+  if (ctx.state === 'suspended') {
+    try { ctx.resume().catch(() => {}) } catch (e) {}
+  }
+  stopVoice()
+  let start = ctx.currentTime + 0.18
+  for (const key of playable) {
+    const buffer = buffers.get(key)
+    if (!buffer) continue
+    try {
+      const src = ctx.createBufferSource()
+      src.buffer = buffer
+      src.connect(sfxGain)
+      src.start(start)
+      src.onended = () => { voiceSources = voiceSources.filter(s => s !== src) }
+      voiceSources.push(src)
+      lastVoice = key
+      start += buffer.duration + gapMs / 1000
+    } catch (e) {}
+  }
+  const totalMs = Math.max(1200, (start - ctx.currentTime) * 1000 + 400)
+  duckMusic(totalMs)
+}
+
 function stopSource() {
   clearTimeout(duckTimer)
   duckTimer = null
@@ -228,8 +271,10 @@ export function toggleMute() {
     gain.setValueAtTime(gain.value, now)
     gain.linearRampToValueAtTime(muted ? 0 : 1, now + 0.06)
   }
-  if (muted) stopSource()
-  else {
+  if (muted) {
+    stopSource()
+    stopVoice()
+  } else {
     unlockAudio()
     maybeStartMusic()
   }
@@ -288,6 +333,8 @@ export function getAudioStatus() {
     desiredTrack,
     currentTrack,
     lastCue,
+    lastVoice,
+    voiceQueued: voiceSources.length,
     loaded: Array.from(buffers.keys()).sort(),
     tick: { ...lastTick }
   }

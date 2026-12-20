@@ -31,6 +31,21 @@ Original dark-noir sound effects and four music loops for **Mafia**. Low drones,
 
 All SFX are mono at 128 kbps; the four music loops are stereo at 96 kbps and start at full energy so they loop cleanly.
 
+## Narrator voice lines
+
+24 MP3 files with one consistent AI narrator voice are included for the guided night round. They are separate from the procedural generator above.
+
+| Manifest keys | What the narrator says |
+| --- | --- |
+| `night_close` | "Night falls. Everyone, close your eyes." |
+| `doctor_open`, `doctor_close` | "Doctor, open your eyes and choose someone to protect." / "Doctor, close your eyes." |
+| `detective_open`, `detective_close` | "Detective, open your eyes and choose someone to investigate." / "Detective, close your eyes." |
+| `dawn_open` | "Everyone, open your eyes. Morning has come." |
+| `mafia_open_blue` ... `mafia_open_white` | "<Colour> Mafia, open your eyes and choose someone to kill." |
+| `mafia_close_blue` ... `mafia_close_white` | "<Colour> Mafia, close your eyes." |
+
+Colours are blue, red, gold, green, purple, orange, pink, teal and white. The app plays these only on the host device, in sequence, with roughly 0.7 s between lines, and ducks the music underneath. The current line is also shown as a narrator banner on every phone.
+
 ## How the app uses it
 
 - The host device plays the theme music by default. Player phones keep music off until someone taps the music button; every phone playing music gets the same track for the current phase.
@@ -51,4 +66,4 @@ The generator uses only the Python standard library and needs `ffmpeg` on PATH f
 
 ## License
 
-CC0 1.0 Universal. See `LICENSE`. All sounds are original procedural synthesis with no third-party samples, recordings, music or trademarks.
+CC0 1.0 Universal. See `LICENSE`. The SFX and music loops are original procedural synthesis with no third-party samples, recordings, music or trademarks. The narrator lines are AI-generated voice files created for this project.

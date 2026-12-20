@@ -10,6 +10,19 @@ export const ROLE_LABELS = {
   town: 'Townsperson'
 }
 
+/** Distinct mafia colours in speaking order (up to 9 mafia, the most a 20-player room allows). */
+export const MAFIA_COLOURS = [
+  { key: 'blue', name: 'Blue', hex: '#5b9dff', soft: '#cfe2ff' },
+  { key: 'red', name: 'Red', hex: '#e5484d', soft: '#ffb3b7' },
+  { key: 'gold', name: 'Gold', hex: '#e0b341', soft: '#f6dc95' },
+  { key: 'green', name: 'Green', hex: '#45c273', soft: '#a8edc0' },
+  { key: 'purple', name: 'Purple', hex: '#a678ff', soft: '#d5c2ff' },
+  { key: 'orange', name: 'Orange', hex: '#ff8a3d', soft: '#ffc7a3' },
+  { key: 'pink', name: 'Pink', hex: '#ff6fb5', soft: '#ffbede' },
+  { key: 'teal', name: 'Teal', hex: '#2fb7b0', soft: '#98e6e0' },
+  { key: 'white', name: 'White', hex: '#ece7f2', soft: '#ffffff' }
+]
+
 export function shuffle(items, rng = Math.random) {
   const out = items.slice()
   for (let i = out.length - 1; i > 0; i--) {

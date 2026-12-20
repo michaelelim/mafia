@@ -17,12 +17,15 @@ First implementation, built on the same static-site + MQTT-over-WebSocket approa
    - A **unanimous** Guilty vote carries automatically as soon as every voter has voted Guilty; no host action is needed. Majority and President votes still use the host's **Complete voting & eliminate** button. The eliminated player's phone then offers **Show my role card** to flip around.
    - The host's shared timer (1, 2, 3 or 5 minutes, pause, clear) is visible on every phone.
    - Under the header, every device shows two live stopwatches: **Game time** since roles were dealt, and **This round** since the current day, night or final round began. Both freeze when the game ends.
-4. **Night** — actions happen in order on each role's own phone:
+4. **Night** — actions happen in order on each role's own phone, guided by the narrator from the host device:
+   - The narrator says **"Night falls. Everyone, close your eyes."** Then each active role is called in turn: **Doctor**, each living **Mafia** by colour in colour order, then **Detective**. Calls for roles that are not in play or are dead are skipped. When the night is resolved the narrator says **"Everyone, open your eyes. Morning has come."** The current narrator line is also shown in a banner on every phone, so the game still works with sound muted.
    - **Doctor** protects any living player (including themselves), but not the same player two nights in a row.
-   - **Mafia** all vote for a living townsperson. The kill only succeeds if every living mafia votes for the same person. Mafia see each other's votes privately.
+   - **Mafia colours:** at game start each mafia gets a distinct colour in stable order: Blue, Red, Gold, Green, Purple, Orange, Pink, Teal, White (up to the 9 mafia a 20-player room allows). The narrator calls them by colour, for example **"Blue Mafia, open your eyes and choose someone to kill."** then **"Blue Mafia, close your eyes."** before calling the next colour.
+   - **Mafia picks are blind and turn-based:** only the called mafia sees the target buttons on their phone; the other mafia keep their eyes closed and wait. Each pick is locked on confirm and no mafia sees another mafia's pick. The kill succeeds only if every living mafia picks the same townsperson; if the picks differ, nobody dies that night. A lone mafia simply picks a target.
    - **Detective** investigates any other living player and privately learns Mafia / Not mafia. Results are saved in their notes.
-   - The host never sees secret choices on their phone. The host continues between steps (or skips an offline role) and presses **Resolve the night**.
+   - The host never sees secret choices on their phone. The host can skip an offline role and presses **Resolve the night** once all actions are in. The narrator voice plays from the host device only.
    - A doctor save matching the mafia's target blocks the kill. Otherwise the target dies.
+   - **Role portraits:** each role card shows character art: a colour-lit mafia portrait matching the player's colour, a doctor or detective portrait, or one of three townsfolk portraits for townspeople (extra mafia colours fall back to their colour and icon).
 5. **Next day** — the morning result shows who died (or that nobody died), the dead player can show their role, and the host continues back to daytime.
 6. **End of game**
    - All mafia eliminated → **Town wins**.
@@ -43,6 +46,7 @@ First implementation, built on the same static-site + MQTT-over-WebSocket approa
 - **Voting rule changes last for the current round only.** A majority motion applies to the current accusation and every later accusation in the same day; each new day resets to unanimous. A President still decides accusations alone while in office, and if the President is on trial the round's rule applies.
 - **Dead players stop voting and acting**, but stay on their phone as spectators and can show their role card at any time. The role card fills the screen so it can be shown to the whole group from across the table.
 - **Doctor** acts before mafia and the save blocks that night's kill; the doctor's last protected player is tracked across nights even if no kill happened.
+- **Mafia colours and blind picks:** mafia identities are coloured Blue, Red, Gold, Green, Purple, Orange, Pink, Teal, White in order of name at game start. The narrator calls each living mafia by colour, one at a time. Picks are blind: no mafia sees another mafia's choice before the night resolves, and a split or missing pick means nobody dies.
 - **Detective** sees the result immediately after choosing and keeps a private list of past investigations.
 - **President** stays in office until they die; if the President is accused, everyone else votes on that accusation instead. A new President election can only start when no accusation is open and there is no living President.
 - **New players cannot join mid-game** (they get a "Game in progress" screen); they can join once the game ends. Reconnecting phones keep their role and alive/dead status.
@@ -66,7 +70,11 @@ The game has a dark-noir soundtrack and sound effects, generated from scratch wi
 
 The host device plays music by default. Player phones play sound effects and stay silent for music until someone taps the music button; the preference is saved on each device. The shared timer ticks during the final 10 seconds and switches to a sharper double tick for the last 3.
 
-See [audio/README.md](audio/README.md) for the full cue list and how to regenerate the pack. All audio is CC0.
+Night narration is a consistent AI narrator voice (generated by the Audio team) playing from the host device only: "Night falls. Everyone, close your eyes.", role calls and "close your eyes" prompts for the Doctor, each mafia colour and the Detective, and "Everyone, open your eyes. Morning has come." when the night resolves. Music ducks automatically under the narrator.
+
+Role-card portraits are in `art/` as compressed WebP. Mafia-coloured portraits exist for Blue, Red and Gold; the Doctor and Detective have their own portraits, and townspeople draw from three character portraits.
+
+See [audio/README.md](audio/README.md) for the full cue list and how to regenerate the synthesized pack. The synthesized SFX and music are CC0; narrator lines are AI-generated voice files created for this project.
 
 ## Run locally
 
@@ -91,8 +99,9 @@ node --test tests/rules.test.mjs
 - `index.html` — page shell, metadata and audio controls
 - `styles.css` — responsive noir UI
 - `app.js` — host/player flow, private snapshots, screens, timers, QR display/scanner, audio cues
-- `audio.js` — Web Audio playback for cues, music beds, ducking and mute
-- `audio/` — generated dark-noir MP3 pack, manifest, README, license and generator
+- `audio.js` — Web Audio playback for cues, music beds, narrator sequences, ducking and mute
+- `audio/` — generated dark-noir MP3 pack, AI narrator voice lines, manifest, README, license and generator
+- `art/` — role-card portraits: mafia colours, doctor, detective and townsfolk
 - `rules.js` — pure role dealing, voting, night resolution and win conditions
 - `net.js` — room codes, MQTT transport and join-link parsing
 - `vendor/` — `mqtt.min.js`, `qrcode.mjs`, `jsqr.js`
