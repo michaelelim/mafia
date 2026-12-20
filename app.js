@@ -70,11 +70,12 @@ function hashId(id) {
   return h
 }
 
-const TOWN_ART_VARIANTS = 3
+const TOWN_ART_VARIANTS = 6
 const ART_AVAILABLE = new Set([
-  'mafia-blue', 'mafia-red', 'mafia-gold',
+  'mafia-blue', 'mafia-red', 'mafia-gold', 'mafia-green', 'mafia-purple',
+  'mafia-orange', 'mafia-pink', 'mafia-teal', 'mafia-white',
   'doctor', 'detective',
-  'town-1', 'town-2', 'town-3'
+  'town-1', 'town-2', 'town-3', 'town-4', 'town-5', 'town-6'
 ])
 
 function rolePortraitSrc(role, colour, viewerId) {
