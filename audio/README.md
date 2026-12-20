@@ -66,4 +66,4 @@ The generator uses only the Python standard library and needs `ffmpeg` on PATH f
 
 ## License
 
-CC0 1.0 Universal. See `LICENSE`. The SFX and music loops are original procedural synthesis with no third-party samples, recordings, music or trademarks. The narrator lines are AI-generated voice files created for this project.
+CC0 1.0 Universal. See `LICENSE`. The SFX and music loops are original procedural synthesis with no third-party samples, recordings, music or trademarks. The 24 narrator lines are AI-generated speech made with Microsoft Edge TTS (en-US-ChristopherNeural) and are excluded from the CC0 dedication; their use is subject to Microsoft's applicable terms.
