@@ -1,5 +1,5 @@
 import qrcode from './vendor/qrcode.mjs'
-import { initAudio, unlockAudio, playCue, startMusic, stopMusic, configureMusicForRole, duckMusic, tickCountdown, playVoiceSequence, stopVoice } from './audio.js?v=2'
+import { initAudio, unlockAudio, playCue, startMusic, stopMusic, configureMusicForRole, configureVoiceForHost, duckMusic, tickCountdown, playVoiceSequence, stopVoice } from './audio.js?v=3'
 import {
   MAX_PLAYERS, MIN_PLAYERS, ROLE_LABELS, MAFIA_COLOURS, validateSettings, clampMafiaCount, maxMafiaFor, recommendedMafiaFor, assignRoles,
   livingIds, livingMafia, presidentDeciding, accusationVoters, effectiveAccusationRule,
@@ -202,6 +202,7 @@ function resetUiForPhase() {
 function renderHome() {
   lastRenderKey = 'home'
   configureMusicForRole(true)
+  configureVoiceForHost(false)
   stopMusic()
   audioPhaseKey = ''
   audioVoteKey = ''
@@ -807,6 +808,7 @@ function createRoom() {
     lastHeartbeat: 0
   }
   session.state = createInitialState(code, session.selfId, name)
+  configureVoiceForHost(true)
   resetUiForPhase()
   lastRenderKey = ''
 
@@ -1504,6 +1506,7 @@ function joinRoomAsPlayer(prefill = {}) {
   const fixedBroker = prefill.fixedBroker != null ? !!prefill.fixedBroker : params.get('b') != null
   const net = openRoom({ code, id: myPlayerId, broker, fixedBroker })
 
+  configureVoiceForHost(false)
   session = {
     role: 'player',
     code,
@@ -2634,6 +2637,7 @@ function resetAudioKeys() {
 function updateAudioForSnapshot(snap) {
   const role = session?.role === 'host' ? 'host' : 'player'
   configureMusicForRole(role === 'host')
+  configureVoiceForHost(role === 'host')
   const phase = snap.phase
   if (phase === 'lobby') {
     resetAudioKeys()

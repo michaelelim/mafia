@@ -23,6 +23,7 @@ let currentTrack = 'music'
 let duckTimer = null
 let lastCue = null
 let lastVoice = null
+let voiceAllowed = false
 let voiceSources = []
 let lastTick = { key: '', second: null }
 
@@ -165,12 +166,20 @@ export function stopVoice() {
   voiceSources = []
 }
 
+/** Narrator voice is allowed only on the host device. */
+export function configureVoiceForHost(isHost) {
+  const next = !!isHost
+  if (voiceAllowed === next) return
+  voiceAllowed = next
+  if (!next) stopVoice()
+}
+
 /**
  * Play narrator voice lines back to back with a short gap, on the host device only.
  * Keys are manifest keys such as 'night_close', 'doctor_open' or 'mafia_open_blue'.
  */
 export function playVoiceSequence(keys, gapMs = 700) {
-  if (!ctx || muted) return
+  if (!voiceAllowed || !ctx || muted) return
   const list = (Array.isArray(keys) ? keys : [keys]).filter(Boolean)
   if (!list.length) return
   const playable = list.filter(key => buffers.has(key))
@@ -334,6 +343,7 @@ export function getAudioStatus() {
     currentTrack,
     lastCue,
     lastVoice,
+    voiceAllowed,
     voiceQueued: voiceSources.length,
     loaded: Array.from(buffers.keys()).sort(),
     tick: { ...lastTick }
