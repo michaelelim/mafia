@@ -1,5 +1,5 @@
 import qrcode from './vendor/qrcode.mjs'
-import { initAudio, unlockAudio, playCue, startMusic, stopMusic, configureMusicForRole, configureVoiceForHost, duckMusic, tickCountdown, playVoiceSequence, stopVoice } from './audio.js?v=3'
+import { initAudio, unlockAudio, playCue, startMusic, stopMusic, configureMusicForRole, configureHostAudio, duckMusic, tickCountdown, playVoiceSequence, stopVoice } from './audio.js?v=4'
 import {
   MAX_PLAYERS, MIN_PLAYERS, ROLE_LABELS, MAFIA_COLOURS, validateSettings, clampMafiaCount, maxMafiaFor, recommendedMafiaFor, assignRoles,
   livingIds, livingMafia, presidentDeciding, accusationVoters, effectiveAccusationRule,
@@ -202,7 +202,7 @@ function resetUiForPhase() {
 function renderHome() {
   lastRenderKey = 'home'
   configureMusicForRole(true)
-  configureVoiceForHost(false)
+  configureHostAudio(false)
   stopMusic()
   audioPhaseKey = ''
   audioVoteKey = ''
@@ -808,7 +808,7 @@ function createRoom() {
     lastHeartbeat: 0
   }
   session.state = createInitialState(code, session.selfId, name)
-  configureVoiceForHost(true)
+  configureHostAudio(true)
   resetUiForPhase()
   lastRenderKey = ''
 
@@ -1028,7 +1028,7 @@ function startNight() {
   state.version += 1
   resetUiForPhase()
   broadcast(true)
-  playVoiceSequence(nightStartVoiceKeys(state))
+  playVoiceSequence(nightStartVoiceKeys(state), 700, 2600)
 }
 
 function enterHandshake() {
@@ -1166,7 +1166,7 @@ function hostResolveNight() {
   state.version += 1
   resetUiForPhase()
   broadcast(true)
-  playVoiceSequence(['dawn_open'])
+  playVoiceSequence(['dawn_open'], 700, res.killedId ? 1950 : 1250)
 }
 
 function finalizeHandshake(result) {
@@ -1506,7 +1506,7 @@ function joinRoomAsPlayer(prefill = {}) {
   const fixedBroker = prefill.fixedBroker != null ? !!prefill.fixedBroker : params.get('b') != null
   const net = openRoom({ code, id: myPlayerId, broker, fixedBroker })
 
-  configureVoiceForHost(false)
+  configureHostAudio(false)
   session = {
     role: 'player',
     code,
@@ -2637,7 +2637,7 @@ function resetAudioKeys() {
 function updateAudioForSnapshot(snap) {
   const role = session?.role === 'host' ? 'host' : 'player'
   configureMusicForRole(role === 'host')
-  configureVoiceForHost(role === 'host')
+  configureHostAudio(role === 'host')
   const phase = snap.phase
   if (phase === 'lobby') {
     resetAudioKeys()
@@ -2650,44 +2650,49 @@ function updateAudioForSnapshot(snap) {
   else if (phase === 'day' && (snap.vote || snap.presidentVote)) track = 'vote_music'
   startMusic(track)
 
+  const host = role === 'host'
   const phaseKey = [snap.day, snap.nightCount, phase, snap.winner || '', snap.winReason || ''].join(':')
   if (phaseKey !== audioPhaseKey) {
     const prev = audioPhaseKey
     audioPhaseKey = phaseKey
-    if (phase === 'reveal') {
-      playCue('deal')
-    } else if (phase === 'day') {
-      if (prev) playCue('dawn')
-    } else if (phase === 'day_result') {
-      playCue('eliminate')
-    } else if (phase === 'night') {
-      if (role !== 'host') playCue('nightfall')
-    } else if (phase === 'night_result') {
-      if (role !== 'host') playCue(snap.interlude?.playerId ? 'kill' : 'safe')
-    } else if (phase === 'handshake') {
-      playCue('handshake')
-    } else if (phase === 'gameover') {
-      playCue(snap.winner === 'town' ? 'town_win' : 'mafia_win')
-      duckMusic(4600)
+    if (host) {
+      if (phase === 'reveal') {
+        playCue('deal')
+      } else if (phase === 'day') {
+        if (prev) playCue('dawn')
+      } else if (phase === 'day_result') {
+        playCue('eliminate')
+      } else if (phase === 'night') {
+        playCue('nightfall')
+      } else if (phase === 'night_result') {
+        playCue(snap.interlude?.playerId ? 'kill' : 'safe')
+      } else if (phase === 'handshake') {
+        playCue('handshake')
+      } else if (phase === 'gameover') {
+        playCue(snap.winner === 'town' ? 'town_win' : 'mafia_win')
+        duckMusic(4600)
+      }
     }
   }
 
-  // Opening an accusation or a president vote gets its own cue on every phone.
+  // Public vote cues play on the host device only.
   const voteKey = phase === 'day'
     ? (snap.vote ? 'accuse:' + snap.vote.targetId + ':' + snap.vote.accusedBy : snap.presidentVote ? 'pres:' + snap.presidentVote.suggestedBy : '')
     : ''
   if (voteKey !== audioVoteKey) {
     audioVoteKey = voteKey
-    if (voteKey.startsWith('accuse:')) playCue('accuse')
-    else if (voteKey.startsWith('pres:')) playCue('motion')
+    if (host) {
+      if (voteKey.startsWith('accuse:')) playCue('accuse')
+      else if (voteKey.startsWith('pres:')) playCue('motion')
+    }
   }
 
-  // A successful majority motion switches the cue on every device.
+  // A successful majority motion is announced by the host device only.
   const ruleKey = phase === 'day' && snap.vote ? snap.vote.targetId + ':' + snap.vote.rule : ''
   if (ruleKey !== audioRuleKey) {
     const prevRule = audioRuleKey
     audioRuleKey = ruleKey
-    if (snap.vote && snap.vote.rule === 'majority' && prevRule.startsWith(snap.vote.targetId + ':')) playCue('motion')
+    if (host && snap.vote && snap.vote.rule === 'majority' && prevRule.startsWith(snap.vote.targetId + ':')) playCue('motion')
   }
 }
 
@@ -2805,7 +2810,7 @@ function updateDynamic() {
     const labelText = t.running ? 'Time left' : rem <= 0 ? 'Time is up' : 'Timer paused'
     if (label.textContent !== labelText) label.textContent = labelText
   }
-  if (t.running && rem > 0) tickCountdown(`timer:${snap.day}:${t.totalMs}:run`, rem)
+  if (session.role === 'host' && t.running && rem > 0) tickCountdown(`timer:${snap.day}:${t.totalMs}:run`, rem)
 }
 
 /* ------------------------------------------------------------------ */

@@ -7,6 +7,10 @@ const DUCK_FACTOR = 0.34
 const MUTE_KEY = 'mafia-muted'
 const MUSIC_KEY = 'mafia-music-on'
 const TRACKS = ['music', 'vote_music', 'night_music', 'final_music']
+const HOST_ONLY_CUES = new Set([
+  'tick', 'urgent', 'deal', 'dawn', 'eliminate', 'kill', 'nightfall',
+  'safe', 'handshake', 'town_win', 'mafia_win', 'accuse', 'motion'
+])
 
 let AudioContextCtor = window.AudioContext || window.webkitAudioContext
 let ctx = null
@@ -24,6 +28,7 @@ let duckTimer = null
 let lastCue = null
 let lastVoice = null
 let voiceAllowed = false
+let publicAudioAllowed = false
 let voiceSources = []
 let lastTick = { key: '', second: null }
 
@@ -147,6 +152,7 @@ export function unlockAudio() {
 
 export function playCue(key) {
   if (!ctx || muted || !key) return
+  if (HOST_ONLY_CUES.has(key) && !publicAudioAllowed) return
   const buffer = buffers.get(key)
   if (!buffer) return
   try {
@@ -166,19 +172,20 @@ export function stopVoice() {
   voiceSources = []
 }
 
-/** Narrator voice is allowed only on the host device. */
-export function configureVoiceForHost(isHost) {
+/** Narrator voice and public sound cues are allowed only on the host device. */
+export function configureHostAudio(isHost) {
   const next = !!isHost
-  if (voiceAllowed === next) return
   voiceAllowed = next
+  publicAudioAllowed = next
   if (!next) stopVoice()
 }
 
 /**
  * Play narrator voice lines back to back with a short gap, on the host device only.
  * Keys are manifest keys such as 'night_close', 'doctor_open' or 'mafia_open_blue'.
+ * delayMs lets a public sound cue lead in before the narrator starts.
  */
-export function playVoiceSequence(keys, gapMs = 700) {
+export function playVoiceSequence(keys, gapMs = 700, delayMs = 0) {
   if (!voiceAllowed || !ctx || muted) return
   const list = (Array.isArray(keys) ? keys : [keys]).filter(Boolean)
   if (!list.length) return
@@ -188,7 +195,7 @@ export function playVoiceSequence(keys, gapMs = 700) {
     try { ctx.resume().catch(() => {}) } catch (e) {}
   }
   stopVoice()
-  let start = ctx.currentTime + 0.18
+  let start = ctx.currentTime + 0.18 + Math.max(0, delayMs) / 1000
   for (const key of playable) {
     const buffer = buffers.get(key)
     if (!buffer) continue
@@ -344,6 +351,7 @@ export function getAudioStatus() {
     lastCue,
     lastVoice,
     voiceAllowed,
+    publicAudioAllowed,
     voiceQueued: voiceSources.length,
     loaded: Array.from(buffers.keys()).sort(),
     tick: { ...lastTick }

@@ -44,13 +44,14 @@ All SFX are mono at 128 kbps; the four music loops are stereo at 96 kbps and sta
 | `mafia_open_blue` ... `mafia_open_white` | "<Colour> Mafia, open your eyes and choose someone to kill." |
 | `mafia_close_blue` ... `mafia_close_white` | "<Colour> Mafia, close your eyes." |
 
-Colours are blue, red, gold, green, purple, orange, pink, teal and white. The app plays these only on the host device, in sequence, with roughly 0.7 s between lines, and ducks the music underneath. The current line is also shown as a narrator banner on every phone.
+Colours are blue, red, gold, green, purple, orange, pink, teal and white. The app plays these only on the host device, in sequence, with roughly 0.7 s between lines, and ducks the music underneath. At night start and dawn, the public sound cue (`nightfall`, or `kill` / `safe`) leads in before the narrator starts. The current line is also shown as a narrator banner on every phone.
 
 ## How the app uses it
 
 - The host device plays the theme music by default. Player phones keep music off until someone taps the music button; every phone playing music gets the same track for the current phase.
 - Track selection: lobby is silent; day uses `music`; an open accusation or president election uses `vote_music`; night uses `night_music`; the handshake round uses `final_music`; game over returns to `music`, ducks it and plays `town_win` or `mafia_win`.
-- Player phones play every cue. Private night confirmations (`protect`, `strike`, `investigate`) ring only on the acting phone.
+- Narrator voice and all public cues (`deal`, `dawn`, `eliminate`, `nightfall`, `kill`, `safe`, `handshake`, `town_win`, `mafia_win`, `accuse`, `motion`), plus the timer's `tick` and `urgent`, play on the host device only. The audio layer blocks them on player phones.
+- Private confirmation cues (`ready`, `vote`, `protect`, `strike`, `investigate`) play only on the phone that tapped the action.
 - The two floating buttons bottom right toggle music and mute all sound. Preferences are saved per device.
 
 ## Regenerating
