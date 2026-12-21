@@ -156,6 +156,19 @@ h1, h2, h3, p { margin-top: 0; }
 .chip.gold { background: var(--gold); color: var(--ink); }
 .chip.outline { background: transparent; border: 1px solid var(--line-light); color: var(--paper); }
 .chip.on-paper { background: var(--ink); color: var(--paper); }
+.chip.join-chip {
+  appearance: none; cursor: pointer; font-family: inherit;
+  border: 1px solid rgba(220, 169, 75, .45);
+  background: rgba(220, 169, 75, .14);
+  color: var(--gold-soft);
+}
+.chip.join-chip:hover { background: rgba(220, 169, 75, .24); }
+.hold-role-btn {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 .toast {
   position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
@@ -450,6 +463,12 @@ h1, h2, h3, p { margin-top: 0; }
   text-transform: uppercase;
   margin: 4px 0 8px;
   line-height: 1.02;
+  white-space: nowrap;
+  text-wrap: balance;
+}
+.role-name.long {
+  font-size: clamp(1.75rem, 7.2vw, 2.65rem);
+  letter-spacing: .02em;
 }
 .role-desc { color: var(--muted-light); line-height: 1.5; max-width: 30rem; margin: 0 auto; font-size: .95rem; }
 .team-list { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
@@ -475,6 +494,34 @@ h1, h2, h3, p { margin-top: 0; }
 .role-rule h4 { margin: 0 0 6px; font-size: .78rem; letter-spacing: .12em; text-transform: uppercase; color: var(--gold-soft); }
 .role-rule p { margin: 0; color: var(--muted-light); font-size: .88rem; line-height: 1.5; }
 .ready-line { text-align: center; color: var(--muted-light); font-size: .88rem; margin-top: 12px; }
+
+/* accuse dialog overlay */
+.accuse-modal {
+  position: fixed; inset: 0; z-index: 245;
+  background: rgba(8, 6, 11, .86);
+  backdrop-filter: blur(5px);
+  display: flex; align-items: center; justify-content: center;
+  padding: max(18px, env(safe-area-inset-top)) 14px max(18px, env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  cursor: pointer;
+}
+.accuse-card {
+  width: min(100%, 430px);
+  max-height: calc(100vh - 36px);
+  max-height: calc(100dvh - 36px);
+  overflow-y: auto;
+  margin: auto;
+  background: var(--bg-2);
+  border: 1px solid var(--line-light);
+  border-radius: 24px;
+  padding: 20px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .6);
+  cursor: default;
+  animation: cardIn .18s ease;
+}
+.accuse-card .ballot-grid { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); }
+.accuse-card .target-btn { overflow-wrap: anywhere; }
 
 /* role modal overlay */
 .role-modal {
@@ -513,7 +560,8 @@ h1, h2, h3, p { margin-top: 0; }
 .role-modal .role-icon { font-size: clamp(4rem, 15vw, 8.5rem); margin-bottom: clamp(10px, 2vh, 22px); }
 .role-modal .role-portrait { width: clamp(150px, 26vh, 300px); border-radius: clamp(18px, 2.4vh, 30px); margin-bottom: clamp(10px, 1.8vh, 18px); box-shadow: 0 24px 60px rgba(0, 0, 0, .55); }
 .role-modal .role-kicker { font-size: clamp(.8rem, 2.2vw, 1.15rem); letter-spacing: .22em; }
-.role-modal .role-name { font-size: clamp(2.4rem, 11vw, 6.6rem); line-height: .95; margin: 8px 0 10px; overflow-wrap: anywhere; }
+.role-modal .role-name { font-size: clamp(2.4rem, 11vw, 6.6rem); line-height: .95; margin: 8px 0 10px; white-space: nowrap; }
+.role-modal .role-name.long { font-size: clamp(2rem, 8.2vw, 5.2rem); letter-spacing: .02em; }
 .role-modal .role-desc { font-size: clamp(1.05rem, 2.4vw, 1.55rem); line-height: 1.45; max-width: 42rem; }
 .role-modal .team-list { margin-top: 18px; gap: 10px; }
 .role-modal .team-chip { font-size: clamp(.86rem, 2vw, 1.12rem); padding: 8px 14px; }
@@ -792,6 +840,7 @@ body.phase-night { background: radial-gradient(circle at 80% -10%, rgba(75, 123,
   margin-left: auto; flex: none;
   padding: 4px 9px; border-radius: 999px;
   font-size: .68rem; font-weight: 900; letter-spacing: .08em; text-transform: uppercase;
+  white-space: nowrap;
 }
 .role-badge.mafia { background: rgba(230, 69, 78, .22); color: #ff9aa0; }
 .role-badge.colour-badge { border: 1px solid var(--badge-colour, rgba(230, 69, 78, .65)); color: var(--badge-soft, #ff9aa0); background: rgba(255, 255, 255, .06); }
@@ -860,6 +909,26 @@ body.phase-night { background: radial-gradient(circle at 80% -10%, rgba(75, 123,
   font-size: clamp(1.02rem, 2.6vw, 1.25rem);
   font-weight: 700; line-height: 1.3; color: var(--paper);
 }
+.night-countdown {
+  text-align: center;
+  padding: 14px 18px;
+  border-radius: 18px;
+  background: linear-gradient(120deg, rgba(220, 169, 75, .16), rgba(255, 255, 255, .03));
+  border: 1px solid rgba(220, 169, 75, .38);
+  margin: 0 0 14px;
+}
+.night-countdown .eyebrow { color: var(--gold-soft); margin-bottom: 4px; }
+.night-countdown-digits {
+  font-family: var(--serif);
+  font-size: clamp(1.8rem, 7vw, 2.5rem);
+  font-weight: 900;
+  letter-spacing: .04em;
+  line-height: 1.1;
+  color: var(--paper);
+  font-variant-numeric: tabular-nums;
+}
+.night-countdown p { margin: 6px auto 0; color: var(--muted-light); font-size: .86rem; line-height: 1.45; max-width: 30rem; }
+
 .mafia-action-card {
   border-color: var(--mafia-colour, rgba(230, 69, 78, .5)) !important;
   background: linear-gradient(160deg, var(--mafia-bg, rgba(195, 38, 47, .16)), rgba(255, 255, 255, .03)) !important;

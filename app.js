@@ -15,6 +15,7 @@ const SNAP_MS = 200
 const HEARTBEAT_MS = 900
 const DISCONNECT_MS = 15000
 const STALE_MS = 60000
+const NIGHT_RESOLVE_MS = 8000
 
 const TIMER_OPTIONS = [
   { label: '1 min', ms: 60000 },
@@ -103,6 +104,8 @@ let lastRenderKey = ''
 let audioPhaseKey = ''
 let audioVoteKey = ''
 let audioRuleKey = ''
+let holdRolePointer = null
+let holdRoleKey = false
 
 const ui = {
   accuseOpen: false,
@@ -193,6 +196,8 @@ function resetUiForPhase() {
   ui.detectivePick = null
   ui.handshakePick = null
   ui.roleCardOpen = false
+  holdRolePointer = null
+  holdRoleKey = false
 }
 
 /* ------------------------------------------------------------------ */
@@ -484,7 +489,7 @@ function nightVoiceText(state, n) {
       : 'Mafia, open your eyes and choose someone to kill.'
   }
   if (n.step === 'detective') return 'Detective, open your eyes and choose someone to investigate.'
-  return 'All night actions are in. The night is nearly over.'
+  return 'All night actions are in. Keep your eyes closed. Morning is coming.'
 }
 
 function colourOpenKey(colour) { return colour ? 'mafia_open_' + colour.key : null }
@@ -589,6 +594,8 @@ function snapshotFor(viewerId) {
       mafiaVoted: queue.filter(id => !!n.mafiaVotes[id]).length,
       mafiaTotal: queue.length,
       detectiveDone: !!n.detectivePick,
+      resolveInMs: n.step === 'resolve' && n.resolveAt ? Math.max(0, n.resolveAt - now) : null,
+      resolveSeconds: n.step === 'resolve' && n.resolveAt ? Math.max(0, Math.ceil((n.resolveAt - now) / 1000)) : null,
       voiceText: nightVoiceText(state, n)
     }
   }
@@ -874,10 +881,16 @@ function hostTick() {
     }
   }
 
+  const nightCountdown = state.phase === 'night' && state.night?.step === 'resolve' && !!state.night.resolveAt
+  if (nightCountdown && now >= state.night.resolveAt) {
+    hostResolveNight()
+    return
+  }
+
   if (changed) {
     state.version += 1
     broadcast(true)
-  } else if (state.timer?.running) {
+  } else if (state.timer?.running || nightCountdown) {
     broadcast()
   }
   if (revealCheck && state.phase === 'reveal') maybeAdvanceReveal()
@@ -1004,6 +1017,16 @@ function advanceNightStep(state, fromStep) {
   return 'resolve'
 }
 
+function markNightCountdown(state) {
+  const n = state?.night
+  if (!n) return
+  if (n.step === 'resolve') {
+    if (!n.resolveAt) n.resolveAt = Date.now() + NIGHT_RESOLVE_MS
+  } else {
+    n.resolveAt = null
+  }
+}
+
 function startNight() {
   const state = session.state
   state.dayRule = 'unanimous'
@@ -1015,14 +1038,16 @@ function startNight() {
   state.roundStartedAt = Date.now()
   const mafiaQueue = (state.mafiaOrder || []).filter(id => state.alive[id] && state.roles[id] === 'mafia')
   for (const id of livingMafia(state)) if (!mafiaQueue.includes(id)) mafiaQueue.push(id)
+  const startStep = startNightStep(state)
   state.night = {
     number: state.nightCount,
-    step: startNightStep(state),
+    step: startStep,
     doctorSaveId: null,
     mafiaQueue,
     mafiaIndex: 0,
     mafiaVotes: {},
-    detectivePick: null
+    detectivePick: null,
+    resolveAt: startStep === 'resolve' ? Date.now() + NIGHT_RESOLVE_MS : null
   }
   state.phase = 'night'
   state.version += 1
@@ -1145,6 +1170,7 @@ function hostAdvanceNightStep() {
     n.step = advanceNightStep(state, 'detective')
     voice = ['detective_close']
   }
+  markNightCountdown(state)
   state.version += 1
   resetUiForPhase()
   broadcast(true)
@@ -1154,6 +1180,7 @@ function hostAdvanceNightStep() {
 function hostResolveNight() {
   const state = session.state
   if (state.phase !== 'night' || !state.night || state.night.step !== 'resolve') return
+  state.night.resolveAt = null
   const res = resolveNight(state, state.night)
   if (state.night.doctorSaveId) state.lastDoctorSaveId = state.night.doctorSaveId
   if (res.killedId) {
@@ -1416,6 +1443,7 @@ function applyGameIntent(peerId, msg) {
     if (!targetId || !state.alive[targetId] || targetId === state.lastDoctorSaveId) return
     state.night.doctorSaveId = targetId
     state.night.step = advanceNightStep(state, 'doctor')
+    markNightCountdown(state)
     state.version += 1
     resetUiForPhase()
     broadcast(true)
@@ -1441,6 +1469,7 @@ function applyGameIntent(peerId, msg) {
       state.night.step = advanceNightStep(state, 'mafia')
       voice.push(...nextNightOpenKeys(state))
     }
+    markNightCountdown(state)
     state.version += 1
     resetUiForPhase()
     broadcast(true)
@@ -1461,6 +1490,7 @@ function applyGameIntent(peerId, msg) {
       night: state.night.number
     })
     state.night.step = advanceNightStep(state, 'detective')
+    markNightCountdown(state)
     state.version += 1
     resetUiForPhase()
     broadcast(true)
@@ -1678,9 +1708,10 @@ function topbarHtml(snap, label = '') {
   const inGame = snap.phase !== 'lobby'
   const chips = []
   if (label) chips.push(`<span class="chip">${esc(label)}</span>`)
+  if (inGame) chips.push(`<button class="chip join-chip" type="button" data-action="show-qr" aria-label="Show room code and QR code">Room ${esc(snap.code)} · QR</button>`)
   if (inGame) chips.push(`<span class="chip soft">${snap.livingCount} alive</span>`)
   if (inGame && currentYou()?.canShowRole) {
-    chips.push(`<button class="btn ghost tiny" data-action="show-role">🕶 My role</button>`)
+    chips.push(`<button class="btn ghost tiny hold-role-btn" type="button" data-hold-role>🕶 Hold for role</button>`)
   }
   const showClocks = inGame && snap.gameStartedAt
   const clockNow = showClocks ? clockNowMs(snap) : 0
@@ -1707,6 +1738,7 @@ function roleHeroHtml(role, you, { modal = false } = {}) {
   const info = ROLE_INFO[role] || ROLE_INFO.town
   const colour = role === 'mafia' ? you?.mafiaColour : null
   const title = colour ? `${colour.name} Mafia` : info.title
+  const titleClass = title.length > 9 ? ' long' : ''
   const desc = colour
     ? `You are the ${colour.name} Mafia. Stay hidden by day, and when the narrator calls "${colour.name} Mafia", open your eyes and pick someone to kill.`
     : info.desc
@@ -1736,20 +1768,20 @@ function roleHeroHtml(role, you, { modal = false } = {}) {
     <div class="role-hero role-${role}${colour ? ' role-mafia-' + colour.key : ''}"${heroStyle}>
       ${rolePortraitHtml(role, colour, you?.id || '')}
       <div class="role-kicker">${info.kicker}</div>
-      <div class="role-name">${esc(title)}</div>
+      <div class="role-name${titleClass}">${esc(title)}</div>
       <p class="role-desc">${esc(desc)}</p>
       ${extra}
       <div class="role-rule" style="margin-top:16px;text-align:left">
         <h4>How it works</h4>
         <p>${esc(info.rule)}</p>
       </div>
-      ${modal ? '<p class="hint" style="color:var(--muted-light)">Hold your phone up to show this card, then tap anywhere to hide it.</p>' : ''}
+      ${modal ? '<p class="hint" style="color:var(--muted-light)">Keep holding to show your role. Release to hide it.</p>' : ''}
     </div>`
 }
 
 function roleModalHtml(you) {
   return `
-    <div class="role-modal" data-action="close-role" role="dialog" aria-label="Your secret role card">
+    <div class="role-modal" role="dialog" aria-label="Your secret role card">
       <div class="role-modal-card">
         ${roleHeroHtml(you.role, you, { modal: true })}
       </div>
@@ -1952,7 +1984,9 @@ function renderReveal(snap, you) {
   const host = isHostDevice()
   const allConnectedReady = snap.connectedLivingCount > 0 && snap.readyCount >= snap.connectedLivingCount
   const hero = you?.role
-    ? roleHeroHtml(you.role, you)
+    ? (you.ready
+      ? ''
+      : roleHeroHtml(you.role, you))
     : `<div class="card-dark"><p class="hint">Waiting for your role…</p></div>`
 
   return `
@@ -1966,7 +2000,7 @@ function renderReveal(snap, you) {
         </div>
         ${hero}
         ${you?.role ? (you.ready
-          ? `<div class="submitted-box">✓ You're ready. Waiting for the others…</div>`
+          ? `<div class="submitted-box">✓ You're ready. Your role is hidden.<div style="margin-top:12px"><button class="btn ghost tiny hold-role-btn" type="button" data-hold-role>🕶 Hold to view role</button></div></div>`
           : `<button class="btn primary big" data-action="ready">I've seen my role · Ready</button>`) : ''}
         <p class="ready-line">${snap.readyCount} of ${snap.revealTotal} connected players ready${snap.readyCount < snap.livingCount ? ` · ${snap.livingCount - snap.readyCount} not ready yet` : ''}</p>
         ${host ? hostBarHtml(`
@@ -1990,7 +2024,7 @@ function renderDeadBanner(you, title = "You're out of the game", text = 'You can
       <div class="eyebrow">Spectator</div>
       <h2>${esc(title)}</h2>
       <p>${esc(text)}</p>
-      <button class="btn gold big" data-action="show-role">Show my role card</button>
+      <button class="btn gold big hold-role-btn" type="button" data-hold-role>Hold to show my role card</button>
     </div>`
 }
 
@@ -2168,10 +2202,10 @@ function renderDay(snap, you) {
       return { id, name: p?.name || 'Player' }
     })
     return `
-      <div class="role-modal" data-action="cancel-accuse" role="dialog" aria-label="Accuse someone">
-        <div class="role-modal-card" style="width:min(100%,430px);background:var(--bg-2);border:1px solid var(--line-light);border-radius:24px;padding:20px;cursor:default">
+      <div class="accuse-modal" data-action="cancel-accuse" role="dialog" aria-label="Accuse someone">
+        <div class="accuse-card">
           <div class="eyebrow" style="text-align:left">Accusation</div>
-          <h2 style="font-family:var(--serif);margin:4px 0 4px">Who do you accuse?</h2>
+          <h2 style="font-family:var(--serif);margin:4px 0 4px;font-size:clamp(1.6rem,6vw,2rem);line-height:1.15">Who do you accuse?</h2>
           <p class="hint" style="color:var(--muted-light);margin-bottom:12px">Pick the player you think is mafia. Everyone except the accused will then vote.</p>
           <div class="ballot-grid">
             ${targets.map(t => `<button class="target-btn danger ${ui.accusePick === t.id ? 'selected' : ''}" data-action="pick-accuse" data-value="${esc(t.id)}">${esc(t.name)}</button>`).join('')}
@@ -2229,7 +2263,7 @@ function renderDay(snap, you) {
         ${timerHost}
         ${openCard}
         ${dayActions}
-        ${!openCard ? `<div class="card-dark" style="padding:12px 16px"><div class="row between"><span class="hint" style="margin:0">${snap.livingCount} players still alive · ${snap.dayRule === 'majority' ? 'Majority voting this round' : 'Unanimous voting this round'}</span><button class="btn ghost tiny" data-action="show-role">🕶 Check my role</button></div></div>` : ''}
+        ${!openCard ? `<div class="card-dark" style="padding:12px 16px"><div class="row between"><span class="hint" style="margin:0">${snap.livingCount} players still alive · ${snap.dayRule === 'majority' ? 'Majority voting this round' : 'Unanimous voting this round'}</span><button class="btn ghost tiny hold-role-btn" type="button" data-hold-role>🕶 Hold to check role</button></div></div>` : ''}
         ${hostDay}
         ${accuseModal}
       </div>
@@ -2258,8 +2292,8 @@ function renderDayResult(snap, you) {
           <div class="dead-banner">
             <div class="eyebrow">You were eliminated</div>
             <h2>Show your role card</h2>
-            <p>Tap below, then flip your phone around so the group can see your role.</p>
-            <button class="btn gold big" data-action="show-role">Show my role card</button>
+            <p>Press and hold below, then flip your phone around so the group can see your role. Release to hide it.</p>
+            <button class="btn gold big hold-role-btn" type="button" data-hold-role>Hold to show my role card</button>
           </div>` : ''}
         ${host ? hostBarHtml(`
           <div class="host-actions">
@@ -2413,7 +2447,7 @@ function renderNight(snap, you) {
   if (host) {
     let actionBtn = ''
     if (n.step === 'resolve') {
-      actionBtn = `<button class="btn gold" data-action="host-resolve-night">Resolve the night</button>`
+      actionBtn = `<button class="btn gold" data-action="host-resolve-night">Resolve now</button>`
     } else if (n.step === 'mafia') {
       actionBtn = `<button class="btn dark" data-action="host-next-step">${n.mafiaVoted > 0 ? 'Skip remaining mafia' : 'Skip mafia'}</button>`
     } else if (n.step === 'doctor') {
@@ -2423,7 +2457,7 @@ function renderNight(snap, you) {
     }
     hostNight = hostBarHtml(`
       <div class="host-actions">${actionBtn}</div>
-      <p class="hint">Night choices stay private on each player's phone — even the host does not see who saved or killed whom. The narrator speaks from this device, so keep it unmuted and nearby. Only skip when the active role is offline or cannot act.</p>`)
+      <p class="hint">Night choices stay private on each player's phone — even the host does not see who saved or killed whom. The narrator speaks from this device, so keep it unmuted and nearby. Only skip when the active role is offline or cannot act. ${n.step === 'resolve' ? 'Morning starts automatically when the countdown ends, so nobody needs to touch the host phone with their eyes closed.' : ''}</p>`)
   }
 
   let deadOrAction = ''
@@ -2442,13 +2476,19 @@ function renderNight(snap, you) {
           <div class="headline" style="margin:0">
             <div class="eyebrow">Nighttime · day ${snap.day}</div>
             <h2>${esc(stepTitles[n.step] || 'Night falls.')}</h2>
-            <p>${n.step === 'resolve' ? 'All night actions are in. The host will resolve the night.' : 'Actions are private. Watch your own phone and stay quiet.'}</p>
+            <p>${n.step === 'resolve' ? 'All night actions are in. Keep your eyes closed until the narrator calls morning.' : 'Actions are private. Watch your own phone and stay quiet.'}</p>
           </div>
         </div>
         <div class="narrator-banner" aria-live="polite">
           <span class="narrator-mark" aria-hidden="true">🔊</span>
           <div><div class="eyebrow">Narrator</div><div class="narrator-line">${esc(n.voiceText || 'Close your eyes.')}</div></div>
         </div>
+        ${n.step === 'resolve' ? `
+          <div class="night-countdown" data-night-countdown aria-live="polite">
+            <div class="eyebrow">Night ending</div>
+            <div class="night-countdown-digits" data-night-countdown-digits>Morning in ${n.resolveSeconds ?? 0}s</div>
+            <p>Keep your eyes closed. Everyone opens their eyes when the narrator calls dawn.</p>
+          </div>` : ''}
         <div class="vote-progress" style="justify-content:center;margin-bottom:14px">${progress.join('')}</div>
         ${deadOrAction}
         ${hostNight}
@@ -2486,8 +2526,8 @@ function renderNightResult(snap, you) {
           <div class="dead-banner">
             <div class="eyebrow">You were killed</div>
             <h2>Show your role card</h2>
-            <p>Tap below, then flip your phone around so the group can see your role.</p>
-            <button class="btn gold big" data-action="show-role">Show my role card</button>
+            <p>Press and hold below, then flip your phone around so the group can see your role. Release to hide it.</p>
+            <button class="btn gold big hold-role-btn" type="button" data-hold-role>Hold to show my role card</button>
           </div>` : ''}
         ${host ? hostBarHtml(`
           <div class="host-actions">
@@ -2791,27 +2831,84 @@ function updateDynamic() {
   const snap = currentSnap()
   if (!snap) return
   updateClocks(snap)
-  if (!snap.timer) return
   const timerEl = document.querySelector('[data-timer-banner]')
-  if (!timerEl) return
-  const t = snap.timer
-  const rem = Math.max(0, t.remainingMs || 0)
-  const digits = timerEl.querySelector('[data-timer-digits]')
-  if (digits) {
-    const text = fmtSecs(rem)
-    if (digits.textContent !== text) digits.textContent = text
+  if (timerEl && snap.timer) {
+    const t = snap.timer
+    const rem = Math.max(0, t.remainingMs || 0)
+    const digits = timerEl.querySelector('[data-timer-digits]')
+    if (digits) {
+      const text = fmtSecs(rem)
+      if (digits.textContent !== text) digits.textContent = text
+    }
+    const fill = timerEl.querySelector('[data-timer-fill]')
+    if (fill) fill.style.width = (t.totalMs ? Math.max(0, Math.min(100, (rem / t.totalMs) * 100)) : 0).toFixed(1) + '%'
+    timerEl.classList.toggle('urgent', !!t.running && rem > 0 && rem <= 10000)
+    timerEl.classList.toggle('done', rem <= 0)
+    const label = timerEl.querySelector('[data-timer-label]')
+    if (label) {
+      const labelText = t.running ? 'Time left' : rem <= 0 ? 'Time is up' : 'Timer paused'
+      if (label.textContent !== labelText) label.textContent = labelText
+    }
+    if (session.role === 'host' && t.running && rem > 0) tickCountdown(`timer:${snap.day}:${t.totalMs}:run`, rem)
   }
-  const fill = timerEl.querySelector('[data-timer-fill]')
-  if (fill) fill.style.width = (t.totalMs ? Math.max(0, Math.min(100, (rem / t.totalMs) * 100)) : 0).toFixed(1) + '%'
-  timerEl.classList.toggle('urgent', !!t.running && rem > 0 && rem <= 10000)
-  timerEl.classList.toggle('done', rem <= 0)
-  const label = timerEl.querySelector('[data-timer-label]')
-  if (label) {
-    const labelText = t.running ? 'Time left' : rem <= 0 ? 'Time is up' : 'Timer paused'
-    if (label.textContent !== labelText) label.textContent = labelText
+  const countdownEl = document.querySelector('[data-night-countdown]')
+  if (countdownEl && snap.night?.step === 'resolve') {
+    const digits = countdownEl.querySelector('[data-night-countdown-digits]')
+    if (digits) {
+      const secs = Math.max(0, Math.ceil((snap.night.resolveInMs ?? 0) / 1000))
+      const text = `Morning in ${secs}s`
+      if (digits.textContent !== text) digits.textContent = text
+    }
   }
-  if (session.role === 'host' && t.running && rem > 0) tickCountdown(`timer:${snap.day}:${t.totalMs}:run`, rem)
 }
+
+/* ------------------------------------------------------------------ */
+/* hold-to-show role card                                              */
+/* ------------------------------------------------------------------ */
+
+function openRoleHold() {
+  if (!currentYou()?.role) { toast('No role yet.'); return }
+  if (ui.roleCardOpen) return
+  ui.roleCardOpen = true
+  render()
+}
+
+function closeRoleHold() {
+  holdRolePointer = null
+  holdRoleKey = false
+  if (!ui.roleCardOpen) return
+  ui.roleCardOpen = false
+  render()
+}
+
+function isHoldRolePointer(e) {
+  if (holdRolePointer === null) return false
+  return holdRolePointer === 'any' || e.pointerId === holdRolePointer
+}
+
+app.addEventListener('pointerdown', e => {
+  const btn = e.target.closest?.('[data-hold-role]')
+  if (!btn || btn.disabled) return
+  if (e.pointerType === 'mouse' && e.button !== 0) return
+  e.preventDefault()
+  holdRolePointer = e.pointerId ?? 'any'
+  openRoleHold()
+})
+window.addEventListener('pointerup', e => {
+  if (isHoldRolePointer(e)) closeRoleHold()
+})
+window.addEventListener('pointercancel', e => {
+  if (isHoldRolePointer(e)) closeRoleHold()
+})
+window.addEventListener('blur', () => {
+  if (holdRolePointer !== null || holdRoleKey) closeRoleHold()
+})
+document.addEventListener('keyup', e => {
+  if (holdRoleKey && (e.key === ' ' || e.key === 'Enter')) closeRoleHold()
+})
+document.addEventListener('contextmenu', e => {
+  if (e.target.closest?.('[data-hold-role]')) e.preventDefault()
+})
 
 /* ------------------------------------------------------------------ */
 /* actions                                                             */
@@ -2826,15 +2923,6 @@ function handleAction(action, value) {
     case 'scan-qr': openScanner(); return
     case 'leave': leaveRoom(); return
     case 'show-qr': showQrFull(); return
-    case 'show-role':
-      if (!currentYou()?.role) { toast('No role yet.'); return }
-      ui.roleCardOpen = true
-      render()
-      return
-    case 'close-role':
-      ui.roleCardOpen = false
-      render()
-      return
 
     // lobby (host)
     case 'set-mafia': {
@@ -3014,14 +3102,22 @@ app.addEventListener('click', e => {
   if (!target || !app.contains(target)) return
   if (target.disabled) return
   // Inside the accuse dialog card, plain clicks should not close the dialog.
-  if (target.classList.contains('role-modal') && target.dataset.action === 'cancel-accuse' && e.target.closest('.role-modal-card')) return
+  if (target.classList.contains('accuse-modal') && target.dataset.action === 'cancel-accuse' && e.target.closest('.accuse-card')) return
   handleAction(target.dataset.action, target.dataset.value)
 })
 
 app.addEventListener('keydown', e => {
   if (e.key === 'Escape' && ui.roleCardOpen) {
-    ui.roleCardOpen = false
-    render()
+    closeRoleHold()
+    return
+  }
+  const holdBtn = e.target.closest?.('[data-hold-role]')
+  if (holdBtn && (e.key === ' ' || e.key === 'Enter')) {
+    e.preventDefault()
+    if (!holdRoleKey) {
+      holdRoleKey = true
+      openRoleHold()
+    }
     return
   }
   if (e.target?.id === 'name' && e.key === 'Enter') {
